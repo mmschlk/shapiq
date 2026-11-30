@@ -17,7 +17,9 @@ from shapiq.coalition import FiniteCoalition
 from shapiq.coalition.coalition import (
     BoolCoalition,
     PackedBoolCoalition,
+    order_interactions,
     pack_bool_coalition,
+    subset_patterns,
     unpack_bool_coalition,
 )
 from shapiq.typing import typechecked
@@ -655,6 +657,72 @@ class FinitePlayers[P](Players[FiniteCoalition], JaxAxisProtected["FinitePlayers
     def full_coalition(self) -> Bool[jax.Array, "... {self.n_players}"]:
         """Return the canonical full boolean coalition with logical batch ``self.shape``."""
         return jnp.ones_like(self.ids, dtype=jnp.bool_)
+
+    @overload
+    def interactions(
+        self,
+        *,
+        order: int,
+        min_order: None = None,
+        max_order: None = None,
+    ) -> Bool[jax.Array, "n_interactions {self.n_players}"]: ...
+
+    @overload
+    def interactions(
+        self,
+        *,
+        order: None = None,
+        min_order: int = 0,
+        max_order: int | None = None,
+    ) -> Bool[jax.Array, "n_interactions {self.n_players}"]: ...
+
+    def interactions(
+        self,
+        *,
+        order: int | None = None,
+        min_order: int | None = None,
+        max_order: int | None = None,
+    ) -> Bool[jax.Array, "n_interactions {self.n_players}"]:
+        """Return canonical local boolean interaction masks in increasing little-endian bitmask order.
+
+        Pass either ``order`` for a single cardinality, or ``min_order`` / ``max_order``
+        for an inclusive cardinality range (defaulting to all subsets ``0..n_players``).
+        The returned ``(m, n_players)`` array matches the trailing axis of
+        ``game.coefficients(order=k)``: for every ``j``,
+        ``game.coefficients(order=k)[..., j] == game.coefficients(players.interactions(order=k)[j])``.
+
+        Raises:
+            TypeError: ``order`` is combined with ``min_order``/``max_order``, or any
+                order bound is not an integer.
+            ValueError: Any order bound is negative.
+        """
+        if order is not None:
+            if min_order is not None or max_order is not None:
+                msg = "Specify either order or min_order/max_order, not both."
+                raise TypeError(msg)
+            if not isinstance(order, int) or isinstance(order, bool):
+                msg = "order must be an integer."
+                raise TypeError(msg)
+            if order < 0:
+                msg = "order must be nonnegative."
+                raise ValueError(msg)
+            return order_interactions(self.n_players, order)
+
+        low = 0 if min_order is None else min_order
+        if not isinstance(low, int) or isinstance(low, bool):
+            msg = "min_order must be an integer."
+            raise TypeError(msg)
+        if low < 0:
+            msg = "min_order must be nonnegative."
+            raise ValueError(msg)
+        if max_order is not None:
+            if not isinstance(max_order, int) or isinstance(max_order, bool):
+                msg = "max_order must be an integer."
+                raise TypeError(msg)
+            if max_order < 0:
+                msg = "max_order must be nonnegative."
+                raise ValueError(msg)
+        return subset_patterns(self.n_players, min_size=low, max_size=max_order)
 
     def is_compatible(self, other: object) -> bool:
         """Check whether ``other`` defines identical finite player coordinates after broadcasting.

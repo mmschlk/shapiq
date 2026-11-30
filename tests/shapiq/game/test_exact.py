@@ -9,7 +9,7 @@ import pytest
 from ndlike.jax_functions import jax_broadcast_to
 
 from shapiq.approximator.base import SHAPIQ
-from shapiq.game import DenseCoalitionGame, SparseMoebiusGame
+from shapiq.game import DenseCoalitionGame, SparseGame, SparseMoebiusGame
 from shapiq.index import (
     AlphaBetaIndex,
     BanzhafIndex,
@@ -84,7 +84,10 @@ def test_exact_matches_the_index_definition(index, weight, index_shape):
     sets = [tuple(int(i) for i in jnp.flatnonzero(row)) for row in index.interactions(N_PLAYERS)]
     expected = jnp.array([_brute_force(table.tolist(), weight, sets) for table in TABLES])
 
-    assert isinstance(result, SparseMoebiusGame)
+    if isinstance(index, ShapleyValueIndex):
+        assert isinstance(result, SparseMoebiusGame)
+    else:
+        assert isinstance(result, SparseGame)
     assert result.shape == jnp.broadcast_shapes((2,), index_shape)
     assert jnp.allclose(result.values, expected, atol=1e-5)
 
@@ -122,7 +125,7 @@ def test_exact_and_shapiq_respect_game_and_index_dtypes(index, expected_dtype):
     computer = ExactComputer.from_game(table)
     result = jax.jit(lambda c, i: c(i))(computer, index)
     assert result.dtype == expected_dtype
-    assert jnp.allclose(result.values, jnp.array([1, 2]), atol=1e-3)
+    assert jnp.allclose(result.coefficients(order=1), jnp.array([1, 2]), atol=1e-3)
 
     sampler = UniformWithoutReplacement(keys=jax.random.key(0), n_players=2)
     estimate, _ = SHAPIQ(sampler=sampler, game=table, index=index)(4)

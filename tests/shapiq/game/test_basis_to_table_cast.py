@@ -10,6 +10,7 @@ from flextype import (
 )
 
 from shapiq.game import (
+    FOURIER,
     DenseCoalitionGame,
     DenseFourierGame,
     DenseMoebiusGame,
@@ -85,8 +86,8 @@ def test_all_six_materialized_types_round_trip_every_pair(n_players: int):
                 atol=1e-4,
             )
             assert jnp.allclose(
-                converted.fourier_coefficients(all_sets[:, None]),
-                base.fourier_coefficients(all_sets[:, None]),
+                converted.coefficients(all_sets[:, None], basis=FOURIER),
+                base.coefficients(all_sets[:, None], basis=FOURIER),
                 atol=1e-4,
             )
 
@@ -123,7 +124,7 @@ def test_one_additive_sparse_moebius_to_dense_uses_specialized_path(
         raise AssertionError(msg)
 
     with monkeypatch.context() as mp:
-        mp.setattr(dense_module, "_fast_zeta_transform", fail_zeta)
+        mp.setattr(dense_module, "resolve_dense_transform", fail_zeta)
         mp.setattr(FinitePlayerGame, "eval", fail_eval)
         table = DenseCoalitionGame.from_game(additive)
 

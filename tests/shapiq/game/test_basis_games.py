@@ -7,16 +7,20 @@ import jax
 import jax.numpy as jnp
 import pytest
 
+from shapiq.basis import (
+    FOURIER,
+    MOEBIUS,
+    CoalitionBasis,
+    MoebiusBasis,
+    coefficients_for,
+)
 from shapiq.game import (
-    Basis,
     CastGame,
-    CoalitionDefinedGame,
     DenseCoalitionGame,
     DenseFourierGame,
     DenseMoebiusGame,
     FinitePlayerGame,
     KnownAdditivity,
-    MoebiusDefinedGame,
     SparseCoalitionGame,
     SparseFourierGame,
     SparseMoebiusGame,
@@ -92,8 +96,8 @@ def test_basis_game_reproduces_all_three_bases_batched_indexed_and_jitted(build)
         atol=1e-5,
     )
     assert jnp.allclose(
-        game.fourier_coefficients(SETS[:, None]),
-        ref_fourier.fourier_coefficients(SETS[:, None]),
+        game.coefficients(SETS[:, None], basis=FOURIER),
+        ref_fourier.coefficients(SETS[:, None], basis=FOURIER),
         atol=1e-5,
     )
     assert jnp.allclose(game.contributions(), ref_moebius.contributions(), atol=1e-5)
@@ -113,20 +117,24 @@ def test_sparse_fourier_and_moebius_compute_cross_basis_without_eval(monkeypatch
 
     assert jnp.allclose(fourier.empty_value(), moebius.empty_value(), atol=1e-5)
     assert jnp.allclose(
-        fourier.coefficients(SETS[:, None]), moebius.coefficients(SETS[:, None]), atol=1e-5
+        fourier.moebius_coefficients(SETS[:, None]),
+        moebius.moebius_coefficients(SETS[:, None]),
+        atol=1e-5,
     )
     assert jnp.allclose(
-        moebius.fourier_coefficients(SETS[:, None]),
-        fourier.fourier_coefficients(SETS[:, None]),
+        moebius.coefficients(SETS[:, None], basis=FOURIER),
+        fourier.coefficients(SETS[:, None]),
         atol=1e-5,
     )
     for order in range(N_PLAYERS + 2):
         assert jnp.allclose(
-            fourier.coefficients(order=order), moebius.coefficients(order=order), atol=1e-5
+            fourier.moebius_coefficients(order=order),
+            moebius.moebius_coefficients(order=order),
+            atol=1e-5,
         )
         assert jnp.allclose(
-            moebius.coefficients(order=order, basis=Basis.FOURIER),
-            fourier.coefficients(order=order, basis=Basis.FOURIER),
+            moebius.coefficients(order=order, basis=FOURIER),
+            fourier.coefficients(order=order),
             atol=1e-5,
         )
 
@@ -137,10 +145,10 @@ def test_sparse_fourier_and_moebius_compute_cross_basis_without_eval(monkeypatch
         additivity=0,
     )
     assert jnp.allclose(zero_fourier.empty_value(), jnp.array([7.0]))
-    assert jnp.allclose(zero_fourier.coefficients(order=0), jnp.array([[7.0]]))
-    assert zero_fourier.coefficients(order=1).shape == (1, 0)
+    assert jnp.allclose(zero_fourier.moebius_coefficients(order=0), jnp.array([[7.0]]))
+    assert zero_fourier.moebius_coefficients(order=1).shape == (1, 0)
 
-    # High-order float16 Fourier scaling must use ldexp (no intermediate 2**16 overflow).
+    # High-order float16 Fourier scaling must use exact pow2 factors (no intermediate 2**16 overflow).
     n16 = 16
     full16 = jnp.ones((1, n16), dtype=bool)
     f16_game = SparseFourierGame(
@@ -149,7 +157,7 @@ def test_sparse_fourier_and_moebius_compute_cross_basis_without_eval(monkeypatch
         players=FinitePlayers(n16),
         additivity=n16,
     )
-    f16_full = f16_game.coefficients(full16[0])
+    f16_full = f16_game.moebius_coefficients(full16[0])
     assert f16_full.dtype == jnp.float16
     assert jnp.array_equal(f16_full, jnp.array([256.0, 0.0], dtype=jnp.float16))
 
@@ -315,7 +323,7 @@ def test_basis_game_supports_batched_and_broadcasted_interactions(game_class):
                         interactions=supports[i],
                         players=players,
                         additivity=2,
-                    ).coefficients(SETS)
+                    ).moebius_coefficients(SETS)
                     for j in range(2)
                 ],
                 axis=1,
@@ -332,24 +340,26 @@ def test_basis_game_supports_batched_and_broadcasted_interactions(game_class):
             jax.jit(lambda g, c: g(c))(game, SETS[:, None, None]), ref_tables, atol=1e-5
         )
         assert jnp.allclose(game.empty_value(), ref_tables[0], atol=1e-5)
-        assert jnp.allclose(game.coefficients(SETS[:, None, None]), ref_moebius, atol=1e-5)
+        assert jnp.allclose(game.moebius_coefficients(SETS[:, None, None]), ref_moebius, atol=1e-5)
         assert jnp.allclose(
-            jax.jit(lambda g, q: g.coefficients(q))(game, SETS[:, None, None]),
+            jax.jit(lambda g, q: g.moebius_coefficients(q))(game, SETS[:, None, None]),
             ref_moebius,
             atol=1e-5,
         )
-        assert jnp.allclose(game.coefficients(order=0), ref_moebius[0][..., None], atol=1e-5)
         assert jnp.allclose(
-            game.coefficients(order=1),
+            game.moebius_coefficients(order=0), ref_moebius[0][..., None], atol=1e-5
+        )
+        assert jnp.allclose(
+            game.moebius_coefficients(order=1),
             jnp.moveaxis(ref_moebius[jnp.array([1, 2, 4])], 0, -1),
             atol=1e-5,
         )
         assert jnp.allclose(
-            game.coefficients(order=2),
+            game.moebius_coefficients(order=2),
             jnp.moveaxis(ref_moebius[jnp.array([3, 5, 6])], 0, -1),
             atol=1e-5,
         )
-        assert jnp.allclose(game.coefficients(order=3), jnp.zeros((2, 2, 1)), atol=1e-5)
+        assert jnp.allclose(game.moebius_coefficients(order=3), jnp.zeros((2, 2, 1)), atol=1e-5)
         assert jnp.allclose(game[1, 0](SETS), ref_tables[:, 1, 0], atol=1e-5)
         assert jnp.allclose(game.reshape(4)(SETS[:, None]), ref_tables.reshape(8, 4), atol=1e-5)
         paired = SETS[:2]
@@ -410,7 +420,7 @@ def test_sparse_moebius_batched_interactions_contributions_and_arithmetic():
 def test_unsigned_complex_and_narrowing_basis_edge_cases():
     # 1. Unsigned coalition values promote to signed arithmetic in Möbius / Fourier / additivity.
     @dataclass(frozen=True)
-    class _TableLike(CoalitionDefinedGame[int, jax.Array]):
+    class _TableLike(FinitePlayerGame[int, jax.Array]):
         table: jax.Array
         _players: FinitePlayers[int]
 
@@ -424,8 +434,8 @@ def test_unsigned_complex_and_narrowing_basis_edge_cases():
         def shape(self) -> tuple[int, ...]:
             return self.table.shape[:-1]
 
-        @override
-        def _coalition_bool(self, coalition: jax.Array) -> jax.Array:
+        @coefficients_for(CoalitionBasis)
+        def _coalition_values(self, coalition: jax.Array) -> jax.Array:
             weights = 1 << jnp.arange(self.n_players, dtype=jnp.int32)
             idx = jnp.sum(coalition.astype(jnp.int32) * weights, axis=-1)
             shape = jnp.broadcast_shapes(self.shape, idx.shape)
@@ -436,19 +446,19 @@ def test_unsigned_complex_and_narrowing_basis_edge_cases():
 
     u8 = _TableLike(jnp.array([0, 1, 1, 2], dtype=jnp.uint8), FinitePlayers(2))
     assert jnp.array_equal(u8.moebius_coefficients(order=2), jnp.array([0], dtype=jnp.int32))
-    assert jnp.allclose(u8.fourier_coefficients(order=1), jnp.array([-0.5, -0.5]))
+    assert jnp.allclose(u8.coefficients(order=1, basis=FOURIER), jnp.array([-0.5, -0.5]))
     assert u8.additivity() == 1
 
     # 2. Complex Fourier coefficients preserve imaginary components through _scale_by_pow2.
     c_game = _TableLike(jnp.array([0.0 + 0.0j, 1.0 + 1.0j], dtype=jnp.complex64), FinitePlayers(1))
     c_cast = CastGame(c_game, jnp.complex64)
-    assert jnp.allclose(c_cast.fourier_coefficients(order=1), jnp.array([-0.5 - 0.5j]))
+    assert jnp.allclose(c_cast.coefficients(order=1, basis=FOURIER), jnp.array([-0.5 - 0.5j]))
 
     # 3. Integer SumReductionGame preserves fractional Fourier coefficients.
     int_pair = _TableLike(jnp.array([[0, 1], [0, 1]], dtype=jnp.int32), FinitePlayers(1))
     int_sum = int_pair.sum(axis=0, dtype=jnp.int32)
     assert jnp.allclose(
-        int_sum.fourier_coefficients(jnp.array([[False], [True]])),
+        int_sum.coefficients(jnp.array([[False], [True]]), basis=FOURIER),
         jnp.array([1.0, -1.0]),
     )
 
@@ -457,10 +467,10 @@ def test_unsigned_complex_and_narrowing_basis_edge_cases():
     vec_bias = VectorValue(jnp.array([10.0, 20.0]))
     shifted = scalar_dense + vec_bias
     assert isinstance(shifted.contributions(), VectorValue)
-    assert isinstance(shifted.fourier_coefficients(order=1), VectorValue)
+    assert isinstance(shifted.coefficients(order=1, basis=FOURIER), VectorValue)
     assert jnp.allclose(
         shifted.contributions().values,
-        shifted.coefficients(jnp.eye(2, dtype=bool)).values,
+        shifted.coefficients(jnp.eye(2, dtype=bool), basis=MOEBIUS).values,
     )
 
     # 5. Narrowing integer cast does not falsely preserve additivity on wraparound.
@@ -477,9 +487,9 @@ def test_unsigned_complex_and_narrowing_basis_edge_cases():
 
 
 def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known_additivity():
-    # 1. Empty-batch MoebiusDefinedGame does not recurse on empty_value().
+    # 1. Empty-batch Möbius-native game does not recurse on empty_value().
     @dataclass(frozen=True)
-    class _EmptyMoebius(MoebiusDefinedGame[int, jax.Array]):
+    class _EmptyMoebius(FinitePlayerGame[int, jax.Array]):
         _players: FinitePlayers[int]
 
         @property
@@ -492,17 +502,17 @@ def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known
         def shape(self) -> tuple[int, ...]:
             return self._players.shape
 
-        @override
-        def _moebius_bool(self, interaction: jax.Array) -> jax.Array:
+        @coefficients_for(MoebiusBasis)
+        def _moebius_values(self, interaction: jax.Array) -> jax.Array:
             batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1])
             return jnp.zeros(batch, dtype=jnp.float32)
 
     empty_m = _EmptyMoebius(FinitePlayers(jnp.zeros((0, 2), dtype=jnp.int32)))
     assert empty_m.empty_value().shape == (0,)
 
-    # 2. Bounded 64-player MoebiusDefinedGame avoids 2**64 powerset allocation.
+    # 2. Bounded 64-player Möbius-native game avoids 2**64 powerset allocation.
     @dataclass(frozen=True)
-    class _Bounded64Moebius(MoebiusDefinedGame[int, jax.Array], KnownAdditivity[int, jax.Array]):
+    class _Bounded64Moebius(KnownAdditivity[int, jax.Array]):
         _players: FinitePlayers[int]
         _additivity: int = 1
 
@@ -516,20 +526,20 @@ def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known
         def shape(self) -> tuple[int, ...]:
             return ()
 
-        @override
-        def _moebius_bool(self, interaction: jax.Array) -> jax.Array:
+        @coefficients_for(MoebiusBasis)
+        def _moebius_values(self, interaction: jax.Array) -> jax.Array:
             is_singleton = jnp.sum(interaction, axis=-1) == 1
             return jnp.where(is_singleton, 1.0, 0.0)
 
     g64 = _Bounded64Moebius(FinitePlayers(64))
     assert jnp.allclose(g64.full_value(), 64.0)
-    assert jnp.allclose(g64.fourier_coefficients(order=1), jnp.full((64,), -0.5))
+    assert jnp.allclose(g64.coefficients(order=1, basis=FOURIER), jnp.full((64,), -0.5))
 
-    # 3. Custom MoebiusDefinedGame -> DenseCoalitionGame routes via DenseMoebiusGame (2**n queries).
+    # 3. Custom Möbius-native game -> DenseCoalitionGame evaluates 2**n Möbius coeffs + fast zeta.
     query_shapes: list[tuple[int, ...]] = []
 
     @dataclass(frozen=True)
-    class _TrackedMoebius(MoebiusDefinedGame[int, jax.Array]):
+    class _TrackedMoebius(FinitePlayerGame[int, jax.Array]):
         _players: FinitePlayers[int]
 
         @property
@@ -542,8 +552,8 @@ def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known
         def shape(self) -> tuple[int, ...]:
             return ()
 
-        @override
-        def _moebius_bool(self, interaction: jax.Array) -> jax.Array:
+        @coefficients_for(MoebiusBasis)
+        def _moebius_values(self, interaction: jax.Array) -> jax.Array:
             query_shapes.append(interaction.shape)
             return jnp.sum(interaction, axis=-1).astype(jnp.float32)
 
@@ -554,7 +564,7 @@ def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known
     eval_calls = 0
 
     @dataclass(frozen=True)
-    class _CountingCoalition(CoalitionDefinedGame[int, jax.Array]):
+    class _CountingCoalition(FinitePlayerGame[int, jax.Array]):
         _players: FinitePlayers[int]
 
         @property
@@ -567,8 +577,8 @@ def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known
         def shape(self) -> tuple[int, ...]:
             return (2,)
 
-        @override
-        def _coalition_bool(self, coalition: jax.Array) -> jax.Array:
+        @coefficients_for(CoalitionBasis)
+        def _coalition_values(self, coalition: jax.Array) -> jax.Array:
             nonlocal eval_calls
             eval_calls += 1
             batch = jnp.broadcast_shapes(self.shape, coalition.shape[:-1])

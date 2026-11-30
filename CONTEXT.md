@@ -79,8 +79,8 @@ A constant-time, storage-sharing **Game Cast** exposing another interface to the
 _Avoid_: assuming every game cast is a view
 
 **Game Basis**:
-One of the fixed discrete linear bases (`Basis.COALITION`, `Basis.MOEBIUS`, `Basis.FOURIER`) in which a `FinitePlayerGame` can be queried via `eval` / `coefficients` / `moebius_coefficients` / `fourier_coefficients` and materialized in dense (`Dense*Game`) or sparse (`Sparse*Game`) storage.
-_Avoid_: confusing a basis element with its coefficient, baking discrete bases into the universal `Game` base class
+An instance of a `Basis` subclass (for finite games, `FinitePlayerBasis` in `shapiq.basis`, including singletons `COALITION`, `MOEBIUS`, `FOURIER`, `BERNOULLI` and parameterized families such as `WeightedBanzhafBasis(p)` and `BetaBasis(alpha, beta)`). Every `FinitePlayerGame` exposes `eval` (always `COALITION`), `moebius_coefficients` / `contributions` (always `MOEBIUS`), and `coefficients` (defaulting to `default_coefficient_basis`), while materialized `DenseGame` and `SparseGame` representations expose `storage_basis`.
+_Avoid_: confusing a basis element with its coefficient, confusing `storage_basis` with `default_coefficient_basis`, baking discrete bases into the universal `Game` or `Basis` base classes
 
 **Reduction**:
 Supplying the missing input appropriate to an object: family parameters for a **Partial Game**, or a **Coalition** for a **Game**, to obtain the next result. Calling an object denotes its default reduction.

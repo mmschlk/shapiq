@@ -1,6 +1,8 @@
-"""Sparse coefficient-list representations for finite games across Coalition, Möbius, and Fourier bases."""
+"""Sparse coefficient-list representations for finite games across discrete bases."""
 
+import dataclasses
 import math
+from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
@@ -19,32 +21,47 @@ from ndlike import jax_functions as jf
 from ndlike.jax_like import JaxLike
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
+from shapiq.basis import (
+    COALITION,
+    FOURIER,
+    MOEBIUS,
+    BetaBasis,
+    CoalitionBasis,
+    FinitePlayerBasis,
+    FourierBasis,
+    MoebiusBasis,
+    WeightedBanzhafBasis,
+    coefficients_for,
+    order_coefficients_for,
+)
+from shapiq.basis.registry import (
+    has_dense_transform,
+    lookup_sparse_transform,
+    registered_sparse_singleton_targets,
+    resolve_dense_transform,
+)
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
-from shapiq.value._dtype import cast_value, require_value_spec
+from shapiq.value._dtype import cast_value, require_value_spec, resolve_weight_dtype
 from shapiq.value.value import JaxValue
 
 from ._transforms import (
     _additive_to_coalition_values,
     _check_dense_n_players,
     _exact_match_lookup,
-    _fourier_to_moebius_lookup,
     _moebius_contributions,
-    _moebius_to_fourier_lookup,
     _require_dense_values,
     _scatter_basis_coefficients,
     subset_patterns,
 )
-from .dense import DenseCoalitionGame, DenseFourierGame, DenseMoebiusGame
-from .finite import (
-    Basis,
-    CoalitionDefinedGame,
-    FinitePlayerGame,
-    FourierDefinedGame,
-    KnownAdditivity,
-    MoebiusDefinedGame,
-    _FiniteGame,
+from .dense import (
+    DenseCoalitionGame,
+    DenseFourierGame,
+    DenseGame,
+    DenseMoebiusGame,
+    _on_dense_game_registered,
 )
+from .finite import FinitePlayerGame, KnownAdditivity, _FiniteGame
 
 if TYPE_CHECKING:
     from jax.sharding import Sharding
@@ -52,6 +69,7 @@ if TYPE_CHECKING:
     from numpy.typing import DTypeLike as NpDTypeLike
 
 _SPARSE_DENSE_LAYOUT_COST = 2.0
+_SPARSE_BASIS_DENSE_TRANSFORM_COST = 5.0
 
 
 def _validate_sparse_additivity(
@@ -102,10 +120,10 @@ class SparseGame[
 ):
     """Abstract base for finite games stored as coefficients on listed interaction sets.
 
-    ``values[..., t]`` is the coefficient of ``interactions[..., t, :]`` in the subclass's
-    native basis. Unlisted sets have coefficient zero; duplicate entries in ``interactions``
-    contribute additively. ``interactions`` may be shared across the batch or batched along
-    axes that broadcast into the game batch without enlarging it.
+    ``values[..., t]`` is the coefficient of ``interactions[..., t, :]`` in
+    ``self.storage_basis``. Unlisted sets have coefficient zero; duplicate entries in
+    ``interactions`` contribute additively. ``interactions`` may be shared across the
+    batch or batched along axes that broadcast into the game batch without enlarging it.
     """
 
     values: Float[JaxValue, "*batch n_interactions"]
@@ -115,6 +133,53 @@ class SparseGame[
     protected_axes: ClassVar[dict[str, int]] = {"values": 1, "players": 0, "interactions": 2}
     broadcasted_batch: ClassVar[set[str]] = {"players", "interactions"}
 
+    @property
+    @abstractmethod
+    def storage_basis(self) -> FinitePlayerBasis:
+        """Return the basis in which ``values`` are stored."""
+
+    @property
+    @override
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Return the basis used by ``coefficients(...)`` when ``basis=None``."""
+        return self.storage_basis
+
+    @override
+    def _direct_bases(self) -> tuple[FinitePlayerBasis, ...]:
+        """Advertise ``storage_basis`` plus singleton targets with direct ``O(nnz)`` sparse transforms."""
+        targets = registered_sparse_singleton_targets(type(self.storage_basis))
+        result: list[FinitePlayerBasis] = [self.storage_basis]
+        for target in targets:
+            if not any(existing.matches(target) for existing in result):
+                result.append(target)
+        return tuple(result)
+
+    @override
+    def _known_additivity(self) -> int | None:
+        """Return the stored additivity bound when ``storage_basis`` preserves additivity."""
+        if self.n_players == 0:
+            return 0
+        if not self.storage_basis.preserves_additivity:
+            return None
+        return getattr(self, "_additivity", None)
+
+    @classmethod
+    @override
+    def _combine_sequence_metadata(
+        cls,
+        items: Sequence["SparseGame[Any, Any, Any]"],
+        *,
+        func: Callable[..., Any] | None,
+    ) -> dict[str, Any]:
+        """Combine declared additivity bounds conservatively across stacked/concatenated sparse games."""
+        del func
+        if not any(f.name == "_additivity" for f in dataclasses.fields(cls)):
+            return {}
+        bounds = [getattr(item, "_additivity", None) for item in items]
+        if any(bound is None for bound in bounds):
+            return {"_additivity": None}
+        return {"_additivity": max(cast("list[int]", bounds))}
+
     @classmethod
     def from_game(cls, game: FinitePlayerGame[Any, Any]) -> Self:
         """Convert ``game`` to this sparse game class via ``flextype.cast``."""
@@ -122,14 +187,22 @@ class SparseGame[
 
     @override
     def _value_spec(self) -> jax.ShapeDtypeStruct:
-        """Return the coefficient dtype, strong after summing basis terms."""
-        return require_value_spec(self.values).update(weak_type=False)
+        """Return the evaluated value dtype reconciled with ``storage_basis`` evaluation."""
+        val_spec = require_value_spec(self.values).update(weak_type=False)
+        params = self.storage_basis.weight_parameters
+        if params or (
+            self.storage_basis.requires_inexact
+            and not isinstance(self.storage_basis, FourierBasis)
+            and not jnp.issubdtype(val_spec.dtype, jnp.inexact)
+        ):
+            return val_spec.update(dtype=resolve_weight_dtype(val_spec, *params))
+        return val_spec
 
     @property
     @override
     def dtype(self) -> jnp.dtype:
-        """Return the stored coefficient dtype."""
-        return self.values.dtype
+        """Return the game's evaluated value dtype."""
+        return self._value_spec().dtype
 
     @override
     def astype(
@@ -137,7 +210,7 @@ class SparseGame[
         dtype: "DTypeLike | NpDTypeLike | None",
         copy: bool = False,
         device: "jax.Device | Sharding | None" = None,
-    ) -> Self:
+    ) -> Any:
         """Cast the stored coefficients."""
         game = self if device is None else self.to_device(device)
         target = None if dtype is None else jax.dtypes.canonicalize_dtype(jnp.dtype(dtype))
@@ -167,17 +240,202 @@ class SparseGame[
 
     @override
     def _zeros_like_value(self, shape: tuple[int, ...]) -> Shaped[JaxValue, "..."]:
-        """Return zeros of the coefficients' type without evaluating coalitions."""
+        """Return zeros of the game's evaluated value type and dtype without evaluating coalitions."""
+        target_dtype = self.dtype
         if isinstance(self.values, jax.Array):
-            return cast("Shaped[JaxValue, '...']", jnp.zeros(shape, dtype=self.dtype))
-        return cast("Shaped[JaxValue, '...']", jf.jax_zeros_like(self.values, shape=shape))
+            return cast("Shaped[JaxValue, '...']", jnp.zeros(shape, dtype=target_dtype))
+        zero = jf.jax_zeros_like(self.values, shape=shape)
+        if zero.dtype != target_dtype:
+            return cast(
+                "Shaped[JaxValue, '...']", jf.jax_multiply(zero, jnp.ones((), dtype=target_dtype))
+            )
+        return cast("Shaped[JaxValue, '...']", zero)
+
+    @coefficients_for(FinitePlayerBasis)
+    def _sparse_coefficients(
+        self,
+        interaction: Bool[jax.Array, "#*batch {self.n_players}"],
+        basis: FinitePlayerBasis,
+    ) -> Any:  # noqa: ANN401 - returns Shaped[JaxValue, "..."] or NotImplemented
+        """Evaluate matching-basis lookups and registered ``O(nnz)`` sparse transforms."""
+        if self.storage_basis.matches(basis):
+            params = basis.weight_parameters
+            target_dtype: jnp.dtype | None = None
+            if params or (
+                basis.requires_inexact and not jnp.issubdtype(self.values.dtype, jnp.inexact)
+            ):
+                target_dtype = resolve_weight_dtype(self.values, *params)
+            out = _exact_match_lookup(
+                self.values, self.interactions, interaction, dtype=target_dtype
+            )
+            target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1], basis.shape)
+            if out.shape != target_batch:
+                out = jf.jax_broadcast_to(out, target_batch)
+            return out
+        fn = lookup_sparse_transform(type(self.storage_basis), type(basis))
+        if fn is not None:
+            return fn(self, interaction, src_basis=self.storage_basis, dst_basis=basis)
+        return NotImplemented
+
+
+def _cast_basis_parameters(
+    basis: FinitePlayerBasis,
+    target_dtype: jnp.dtype,
+    *,
+    device: "jax.Device | Sharding | None",
+) -> FinitePlayerBasis | None:
+    """Narrow/place built-in parameterized basis parameters to ``target_dtype``, or return ``None``."""
+    param_dtype = (
+        jnp.finfo(target_dtype).dtype
+        if jnp.issubdtype(target_dtype, jnp.complexfloating)
+        else target_dtype
+    )
+    if isinstance(basis, WeightedBanzhafBasis):
+        p = cast_value(jnp.asarray(basis.p), param_dtype, copy=False, device=device)
+        return WeightedBanzhafBasis(p)
+    if type(basis) is BetaBasis:
+        alpha = cast_value(jnp.asarray(basis.alpha), param_dtype, copy=False, device=device)
+        beta = cast_value(jnp.asarray(basis.beta), param_dtype, copy=False, device=device)
+        return BetaBasis(alpha, beta)
+    if not basis.weight_parameters:
+        return basis if device is None else basis.to_device(device)
+    return None
+
+
+@typechecked
+@dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
+class SparseBasisGame[P, V: JaxLike[Any], B: FinitePlayerBasis = FinitePlayerBasis](
+    SparseGame[P, V, "SparseBasisGame[P, V, B]"],
+):
+    """A concrete sparse finite game storing coefficients in an arbitrary ``FinitePlayerBasis``.
+
+    Supports both parameter-free bases (such as ``BERNOULLI``) and parameterized bases
+    with scalar or batched JAX parameters (such as ``WeightedBanzhafBasis(p)`` and
+    ``BetaBasis(alpha, beta)``). ``storage_basis`` participates in batch broadcasting,
+    slicing, and JAX PyTree tracing.
+    """
+
+    storage_basis: B = field()
+    _additivity: int | None = field(default=None)
+    protected_axes: ClassVar[dict[str, int]] = {
+        "values": 1,
+        "players": 0,
+        "interactions": 2,
+        "storage_basis": 0,
+    }
+    broadcasted_batch: ClassVar[set[str]] = {"players", "interactions", "storage_basis"}
+
+    @typechecked
+    def __init__(
+        self,
+        values: Float[JaxValue, "*batch n_interactions"],
+        players: Shaped[FinitePlayers[P], "#*batch"],
+        interactions: Bool[jax.Array, "#*batch n_interactions {players.n_players}"],
+        *,
+        basis: B | None = None,
+        storage_basis: B | None = None,
+        additivity: int | None = None,
+        _additivity: int | None = None,
+    ) -> None:
+        """Initialize a sparse game in ``basis`` with an optional static additivity bound."""
+        if (basis is None) == (storage_basis is None):
+            msg = "Specify either basis or storage_basis, not both."
+            raise TypeError(msg)
+        resolved_basis = basis if basis is not None else storage_basis
+        if not isinstance(resolved_basis, FinitePlayerBasis):
+            msg = (
+                f"basis must be a FinitePlayerBasis instance, got {type(resolved_basis).__name__}."
+            )
+            raise TypeError(msg)
+        raw_bound = _additivity if _additivity is not None else additivity
+        bound: int | None
+        if resolved_basis.preserves_additivity:
+            bound = _validate_sparse_additivity(raw_bound, interactions, players.n_players)
+        elif raw_bound is not None:
+            msg = f"{type(resolved_basis).__name__} does not preserve additivity."
+            raise ValueError(msg)
+        else:
+            bound = None
+        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "players", players)
+        object.__setattr__(self, "interactions", interactions)
+        object.__setattr__(self, "storage_basis", resolved_basis)
+        object.__setattr__(self, "_additivity", bound)
+        self.validate()
+
+    @override
+    def astype(
+        self,
+        dtype: "DTypeLike | NpDTypeLike | None",
+        copy: bool = False,
+        device: "jax.Device | Sharding | None" = None,
+    ) -> Any:
+        """Cast stored coefficients and reconcile basis parameter precision."""
+        if dtype is None:
+            game = self if device is None else self.to_device(device)
+            return game.copy() if copy else game
+        target = jax.dtypes.canonicalize_dtype(jnp.dtype(dtype))
+        needs_inexact = self.storage_basis.requires_inexact or bool(
+            self.storage_basis.weight_parameters
+        )
+        if needs_inexact and not jnp.issubdtype(target, jnp.inexact):
+            from .cast import CastGame  # noqa: PLC0415
+
+            return CastGame(self.copy() if copy else self, target, device=device)
+
+        game = self if device is None else self.to_device(device)
+        values = cast_value(game.values, target, copy=copy, device=None)
+        basis = game.storage_basis
+        if basis.weight_parameters:
+            promoted = resolve_weight_dtype(
+                jax.ShapeDtypeStruct((), target), *basis.weight_parameters
+            )
+            if promoted != target:
+                cast_basis = _cast_basis_parameters(basis, target, device=None)
+                if cast_basis is None:
+                    from .cast import CastGame  # noqa: PLC0415
+
+                    return CastGame(self.copy() if copy else self, target, device=device)
+                basis = cast("B", cast_basis)
+        if values is game.values and basis is game.storage_basis:
+            return game
+        return replace(game, values=values, storage_basis=basis)
+
+
+def _register_sparse_basis_to_dense(dense_cls: type[DenseGame[Any, Any]]) -> None:
+    """Register an ``O(n * 2**n)`` scatter+transform cast from ``SparseBasisGame`` to ``dense_cls``."""
+
+    def _convert(game: SparseBasisGame[Any, Any, Any]) -> DenseGame[Any, Any]:
+        if not has_dense_transform(game.storage_basis, dense_cls.storage_basis):
+            msg = (
+                f"No dense transform from {type(game.storage_basis).__name__} "
+                f"to {type(dense_cls.storage_basis).__name__}."
+            )
+            raise CastUnavailable(msg)
+        values = _require_dense_values(game.values, dense_cls.__name__)
+        params = game.storage_basis.weight_parameters
+        if params or (
+            game.storage_basis.requires_inexact and not jnp.issubdtype(values.dtype, jnp.inexact)
+        ):
+            target_dtype = resolve_weight_dtype(values, *params)
+            if values.dtype != target_dtype:
+                values = values.astype(target_dtype)
+        table = _scatter_basis_coefficients(values, game.interactions, game.n_players)
+        transformed = resolve_dense_transform(
+            table, game.n_players, game.storage_basis, dense_cls.storage_basis
+        )
+        return dense_cls(transformed, game.players)
+
+    caster(SparseBasisGame, dense_cls, _convert, cost=_SPARSE_BASIS_DENSE_TRANSFORM_COST)
+
+
+_on_dense_game_registered(_register_sparse_basis_to_dense)
 
 
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class SparseCoalitionGame[P, V: JaxLike[Any]](
     SparseGame[P, V, "SparseCoalitionGame[P, V]"],
-    CoalitionDefinedGame[P, JaxValue],
 ):
     """A batch of finite games stored as Coalition-basis values on listed subsets.
 
@@ -185,6 +443,14 @@ class SparseCoalitionGame[P, V: JaxLike[Any]](
     coalitions evaluate to zero and duplicates sum. Does not implement ``KnownAdditivity``
     because a sparse point-mass coalition function is in general ``n``-additive.
     """
+
+    storage_basis: ClassVar[CoalitionBasis] = COALITION
+
+    @property
+    @override
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Default ``coefficients(...)`` to ``MOEBIUS`` while ``eval(...)`` reads Coalition values."""
+        return MOEBIUS
 
     @override
     def empty_value(self) -> Shaped[JaxValue, "..."]:
@@ -195,16 +461,6 @@ class SparseCoalitionGame[P, V: JaxLike[Any]](
         return cast(
             "Shaped[JaxValue, '...']",
             jf.jax_sum(jf.jax_where(is_empty_b, self.values, zero), axis=-1),
-        )
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Look up coalition values directly from stored sets."""
-        return cast(
-            "Shaped[JaxValue, '...']",
-            _exact_match_lookup(self.values, self.interactions, coalition),
         )
 
     @castmethod(DenseCoalitionGame, cost=_SPARSE_DENSE_LAYOUT_COST)
@@ -219,7 +475,6 @@ class SparseCoalitionGame[P, V: JaxLike[Any]](
 @dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
 class SparseMoebiusGame[P, V: JaxLike[Any]](
     SparseGame[P, V, "SparseMoebiusGame[P, V]"],
-    MoebiusDefinedGame[P, JaxValue],
     KnownAdditivity[P, JaxValue],
 ):
     """A batch of finite games stored as Möbius coefficients on explicitly listed sets.
@@ -229,6 +484,7 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
     Implements ``KnownAdditivity`` via ``_additivity``.
     """
 
+    storage_basis: ClassVar[MoebiusBasis] = MOEBIUS
     _additivity: int = field()
 
     @typechecked
@@ -241,13 +497,7 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
         *,
         _additivity: int | None = None,
     ) -> None:
-        """Initialize a sparse Möbius game with an optional static additivity bound.
-
-        When ``additivity`` is supplied explicitly, every interaction must have
-        cardinality ``<= additivity``. Eager construction validates this; inside
-        ``jax.jit`` with traced ``interactions``, callers must uphold this
-        invariant (or omit ``additivity`` to default to ``n_players``).
-        """
+        """Initialize a sparse Möbius game with an optional static additivity bound."""
         raw_bound = _additivity if _additivity is not None else additivity
         bound = _validate_sparse_additivity(raw_bound, interactions, players.n_players)
         object.__setattr__(self, "values", values)
@@ -255,17 +505,10 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
         object.__setattr__(self, "interactions", interactions)
         object.__setattr__(self, "_additivity", bound)
 
-    @classmethod
     @override
-    def _combine_sequence_metadata(
-        cls,
-        items: Sequence["SparseMoebiusGame[Any, Any]"],
-        *,
-        func: Callable[..., Any] | None,
-    ) -> dict[str, Any]:
-        """Combine declared additivity bounds order-independently via maximum."""
-        del func
-        return {"_additivity": max(item._additivity for item in items)}  # noqa: SLF001 - own private metadata field
+    def _known_additivity(self) -> int:
+        """Return the statically known Möbius additivity bound."""
+        return self._additivity
 
     @override
     def empty_value(self) -> Shaped[JaxValue, "..."]:
@@ -288,49 +531,14 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
             _moebius_contributions(self.values, self.interactions, self.n_players),
         )
 
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[JaxValue, "..."]:
-        """Use direct storage paths for Möbius order-0, order-1, and above-bound queries."""
-        if basis is Basis.MOEBIUS:
-            n_combos = math.comb(self.n_players, order)
-            if order > self._additivity or n_combos == 0:
-                return self._zeros_like_value((*self.shape, n_combos))
-            if order == 0:
-                return cast("Shaped[JaxValue, '...']", jf.jax_expand_dims(self.empty_value(), -1))
-            if order == 1:
-                return self.contributions()
-        return super(SparseMoebiusGame, self)._coefficients_by_order(order, basis)
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Sum stored Möbius coefficients for every listed interaction ``T <= S``."""
-        contains = ~jnp.any(self.interactions & ~coalition[..., None, :], axis=-1)
-        return cast(
-            "Shaped[JaxValue, '...']", jf.jax_sum(jf.jax_multiply(self.values, contains), axis=-1)
-        )
-
-    @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Look up Möbius coefficients directly from stored sets."""
-        return cast(
-            "Shaped[JaxValue, '...']",
-            _exact_match_lookup(self.values, self.interactions, interaction),
-        )
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Compute Fourier coefficients directly from stored Möbius terms in O(nnz)."""
-        bound = min(self._additivity, self.n_players)
-        return cast(
-            "Shaped[JaxValue, '...']",
-            _moebius_to_fourier_lookup(self.values, self.interactions, interaction, bound),
-        )
+    @order_coefficients_for(MoebiusBasis)
+    def _moebius_by_order(self, order: int) -> Any:  # noqa: ANN401 - returns Value or NotImplemented
+        """Use direct storage paths for Möbius order-0 and order-1 queries."""
+        if order == 0:
+            return cast("Shaped[JaxValue, '...']", jf.jax_expand_dims(self.empty_value(), -1))
+        if order == 1:
+            return self.contributions()
+        return NotImplemented
 
     @castmethod(DenseMoebiusGame, cost=_SPARSE_DENSE_LAYOUT_COST)
     def _as_dense_moebius(self) -> DenseMoebiusGame[P]:
@@ -405,7 +613,6 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
 @dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
 class SparseFourierGame[P, V: JaxLike[Any]](
     SparseGame[P, V, "SparseFourierGame[P, V]"],
-    FourierDefinedGame[P, JaxValue],
     KnownAdditivity[P, JaxValue],
 ):
     """A batch of finite games stored as Fourier coefficients on explicitly listed sets.
@@ -415,6 +622,7 @@ class SparseFourierGame[P, V: JaxLike[Any]](
     Fourier and Möbius degrees coincide, so ``_additivity`` bounds both.
     """
 
+    storage_basis: ClassVar[FourierBasis] = FOURIER
     _additivity: int = field()
 
     @typechecked
@@ -427,13 +635,7 @@ class SparseFourierGame[P, V: JaxLike[Any]](
         *,
         _additivity: int | None = None,
     ) -> None:
-        """Initialize a sparse Fourier game with an optional static additivity bound.
-
-        When ``additivity`` is supplied explicitly, every interaction must have
-        cardinality ``<= additivity``. Eager construction validates this; inside
-        ``jax.jit`` with traced ``interactions``, callers must uphold this
-        invariant (or omit ``additivity`` to default to ``n_players``).
-        """
+        """Initialize a sparse Fourier game with an optional static additivity bound."""
         raw_bound = _additivity if _additivity is not None else additivity
         bound = _validate_sparse_additivity(raw_bound, interactions, players.n_players)
         object.__setattr__(self, "values", values)
@@ -441,54 +643,15 @@ class SparseFourierGame[P, V: JaxLike[Any]](
         object.__setattr__(self, "interactions", interactions)
         object.__setattr__(self, "_additivity", bound)
 
-    @classmethod
     @override
-    def _combine_sequence_metadata(
-        cls,
-        items: Sequence["SparseFourierGame[Any, Any]"],
-        *,
-        func: Callable[..., Any] | None,
-    ) -> dict[str, Any]:
-        """Combine declared additivity bounds order-independently via maximum."""
-        del func
-        return {"_additivity": max(item._additivity for item in items)}  # noqa: SLF001 - own private metadata field
+    def _known_additivity(self) -> int:
+        """Return the statically known Möbius additivity bound."""
+        return self._additivity
 
     @override
     def empty_value(self) -> Shaped[JaxValue, "..."]:
         """Sum stored Fourier coefficients directly."""
         return cast("Shaped[JaxValue, '...']", jf.jax_sum(self.values, axis=-1))
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Sum stored Fourier coefficients weighted by ``(-1)**|T & S|``."""
-        parity = jnp.sum(self.interactions & coalition[..., None, :], axis=-1)
-        signs = jnp.where((parity & 1) == 0, 1, -1)
-        return cast(
-            "Shaped[JaxValue, '...']", jf.jax_sum(jf.jax_multiply(self.values, signs), axis=-1)
-        )
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Look up Fourier coefficients directly from stored sets."""
-        return cast(
-            "Shaped[JaxValue, '...']",
-            _exact_match_lookup(self.values, self.interactions, interaction),
-        )
-
-    @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "#*batch {self.n_players}"]
-    ) -> Shaped[JaxValue, "*batch"]:
-        """Compute Möbius coefficients directly from stored Fourier terms in O(nnz)."""
-        bound = min(self._additivity, self.n_players)
-        return cast(
-            "Shaped[JaxValue, '...']",
-            _fourier_to_moebius_lookup(self.values, self.interactions, interaction, bound),
-        )
 
     @castmethod(DenseFourierGame, cost=_SPARSE_DENSE_LAYOUT_COST)
     def _as_dense_fourier(self) -> DenseFourierGame[P]:

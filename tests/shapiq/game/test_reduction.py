@@ -14,10 +14,10 @@ from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAxisProtected
 from ndlike.tuple.jax import JaxBroadcastTuple
 
+from shapiq.basis import FOURIER, CoalitionBasis, coefficients_for
 from shapiq.coalition.coalition import pack_bool_coalition
 from shapiq.game import (
     ArithmeticGame,
-    CoalitionDefinedGame,
     DenseCoalitionGame,
     FinitePlayerGame,
     KnownAdditivity,
@@ -93,7 +93,7 @@ class _StructuredPair(JaxAxisProtected["_StructuredPair"]):
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
-class _IntTableGame(CoalitionDefinedGame[Any, jax.Array], JaxAxisProtected["_IntTableGame"]):
+class _IntTableGame(FinitePlayerGame[Any, jax.Array], JaxAxisProtected["_IntTableGame"]):
     values: jax.Array
     _players: FinitePlayers[Any]
     protected_axes: ClassVar[dict[str, int]] = {"values": 1, "_players": 0}
@@ -104,8 +104,8 @@ class _IntTableGame(CoalitionDefinedGame[Any, jax.Array], JaxAxisProtected["_Int
     def players(self) -> FinitePlayers[Any]:
         return self._players
 
-    @override
-    def _coalition_bool(self, coalition: jax.Array) -> jax.Array:
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(self, coalition: jax.Array) -> jax.Array:
         weights = 1 << jnp.arange(self.n_players, dtype=jnp.int32)
         idx = jnp.sum(coalition.astype(jnp.int32) * weights, axis=-1)
         shape = jnp.broadcast_shapes(self.shape, idx.shape)
@@ -115,7 +115,6 @@ class _IntTableGame(CoalitionDefinedGame[Any, jax.Array], JaxAxisProtected["_Int
 
 @dataclass(frozen=True)
 class _VectorAdditiveGame(
-    CoalitionDefinedGame[Any, _VectorValue],
     KnownAdditivity[Any, _VectorValue],
     JaxAxisProtected["_VectorAdditiveGame"],
 ):
@@ -146,8 +145,8 @@ class _VectorAdditiveGame(
             )
         return _VectorValue(self.contribs)
 
-    @override
-    def _coalition_bool(self, coalition: jax.Array) -> _VectorValue:
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(self, coalition: jax.Array) -> _VectorValue:
         batch = jnp.broadcast_shapes(self.shape, coalition.shape[:-1])
         empty_v = jnp.broadcast_to(self.empty.values, (*batch, self.empty.values.shape[-1]))
         contribs_v = jnp.broadcast_to(
@@ -159,7 +158,6 @@ class _VectorAdditiveGame(
 
 @dataclass(frozen=True)
 class _PairAdditiveGame(
-    CoalitionDefinedGame[Any, _StructuredPair],
     KnownAdditivity[Any, _StructuredPair],
     JaxAxisProtected["_PairAdditiveGame"],
 ):
@@ -183,8 +181,8 @@ class _PairAdditiveGame(
     def contributions(self) -> _StructuredPair:
         return self.contribs
 
-    @override
-    def _coalition_bool(self, coalition: jax.Array) -> _StructuredPair:
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(self, coalition: jax.Array) -> _StructuredPair:
         batch = jnp.broadcast_shapes(self.shape, coalition.shape[:-1])
         mask = jnp.broadcast_to(coalition, (*batch, self.n_players))
         c = jnp.broadcast_to(self.contribs.count, (*batch, self.n_players))
@@ -615,8 +613,8 @@ def test_sum_reduction_forwards_moebius_and_fourier_linearly_without_eval(monkey
         assert jnp.allclose(s_sm2.coefficients(order=2), jnp.sum(sm2.coefficients(order=2), axis=1))
         assert jnp.allclose(s_sm2.coefficients(order=3), jnp.zeros((2, 1)))
         assert jnp.allclose(
-            s_sm2.fourier_coefficients(all_sets[:, None]),
-            jnp.sum(sm2.fourier_coefficients(all_sets[:, None, None]), axis=-1),
+            s_sm2.coefficients(all_sets[:, None], basis=FOURIER),
+            jnp.sum(sm2.coefficients(all_sets[:, None, None], basis=FOURIER), axis=-1),
         )
 
         mixed = jnp.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 0, 1], [1, 1, 1]], dtype=bool)
@@ -759,7 +757,6 @@ def test_sum_supports_structured_values_arbitrary_shapes_and_eager_children():
 
     @dataclass(frozen=True)
     class _EagerAdditiveGame(
-        CoalitionDefinedGame[Any, _VectorValue],
         KnownAdditivity[Any, _VectorValue],
         JaxAxisProtected["_EagerAdditiveGame"],
     ):
@@ -778,8 +775,8 @@ def test_sum_supports_structured_values_arbitrary_shapes_and_eager_children():
         def contributions(self) -> _VectorValue:
             return _VectorValue(self.contribs)
 
-        @override
-        def _coalition_bool(self, coalition: jax.Array) -> _VectorValue:
+        @coefficients_for(CoalitionBasis)
+        def _coalition_values(self, coalition: jax.Array) -> _VectorValue:
             mask = np.asarray(coalition)
             batch = np.broadcast_shapes(self.shape, mask.shape[:-1])
             mask_b = jnp.asarray(np.broadcast_to(mask, (*batch, self.n_players)))[..., None]

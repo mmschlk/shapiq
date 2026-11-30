@@ -9,11 +9,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 import jax
 import jax.numpy as jnp
 from flextype import CastUnavailable, castmethod, try_cast
-from jaxtyping import Bool, Shaped, UInt8
+from jaxtyping import Shaped
 from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 from ndlike.tuple.jax import JaxBroadcastTuple
 
+from shapiq.basis import (
+    MOEBIUS,
+    CoalitionBasis,
+    FinitePlayerBasis,
+    MoebiusBasis,
+    coefficients_for,
+)
 from shapiq.coalition import FiniteCoalition
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
@@ -31,7 +38,7 @@ from shapiq.value._dtype import (
 from shapiq.value.value import JaxValue
 
 from .dense import DenseCoalitionGame
-from .finite import Basis, CoalitionDefinedGame, FinitePlayerGame, _FiniteGame
+from .finite import FinitePlayerGame, KnownAdditivity, _FiniteGame
 
 
 def _ensure_shape[T: JaxValue](value: Shaped[T, "..."], shape: tuple[int, ...]) -> Shaped[T, "..."]:
@@ -41,20 +48,6 @@ def _ensure_shape[T: JaxValue](value: Shaped[T, "..."], shape: tuple[int, ...]) 
         if value.shape == shape
         else cast("Shaped[T, '...']", jf.jax_broadcast_to(value, shape))
     )
-
-
-def _packed_is_empty(
-    packed: UInt8[jax.Array, "... bytes"],
-    n_players: int,
-) -> Bool[jax.Array, "..."]:
-    """Return whether each packed coalition is empty, ignoring unused padding bits."""
-    if n_players == 0:
-        return jnp.ones(packed.shape[:-1], dtype=jnp.bool_)
-    rem = n_players % 8
-    if rem != 0:
-        mask = jnp.uint8((1 << rem) - 1)
-        packed = packed.at[..., -1].set(packed[..., -1] & mask)
-    return jnp.all(packed == 0, axis=-1)
 
 
 def _scalar_zero_for_game(game: FinitePlayerGame[Any, Any]) -> JaxValue:
@@ -130,7 +123,7 @@ class ArithmeticGame[
     GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame[P, Any],
     OwnerT: "ArithmeticGame[Any, Any, Any, Any]" = "ArithmeticGame[P, V, GameT, Any]",
 ](
-    CoalitionDefinedGame[P, V],
+    FinitePlayerGame[P, V],
     JaxAxisProtected[OwnerT, Any, _FiniteGame[P]],
 ):
     """Abstract lazy arithmetic game combining a nonempty tuple of finite games.
@@ -195,23 +188,10 @@ class ArithmeticGame[
     def _compute(self, values: tuple[JaxValue, ...]) -> Shaped[V, "..."]:
         """Combine lazily evaluated child coalition values into one batch of values."""
 
+    @coefficients_for(CoalitionBasis, encoding="both")
     def _eval_children(self, coalition: FiniteCoalition) -> Shaped[V, "..."]:
         """Evaluate every component game once and combine their results via ``_compute``."""
         return self._compute(tuple(game.eval(coalition) for game in self.games.members))
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Forward boolean coalitions lazily to component games."""
-        return self._eval_children(coalition)
-
-    @override
-    def _coalition_packed(
-        self, coalition: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Forward packed coalitions lazily to component games without unpacking."""
-        return self._eval_children(coalition)
 
     @castmethod(DenseCoalitionGame, cost=1.0)
     def _as_dense_coalition(self) -> DenseCoalitionGame[P]:
@@ -386,91 +366,64 @@ class AffineGame[
             jf.jax_add(_weighted_sum(self.weights.members, values), self.bias),
         )
 
-    def _linear_combine_last_axis(self, child_terms: tuple[JaxValue, ...]) -> Shaped[V, "..."]:
-        """Combine child coefficient arrays along a shared trailing interaction axis."""
-        combined = _weighted_sum(self.weights.members, child_terms, expand_weight_axis=True)
-        zero_bias = jf.jax_zeros_like(self.bias, shape=(*self.bias.shape, 1))
-        result = jf.jax_add(combined, zero_bias)
-        return _ensure_shape(
-            cast("Shaped[V, '...']", result), (*self.shape, child_terms[0].shape[-1])
+    @property
+    @override
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Preserve the children's shared default coefficient basis, else fall back to ``MOEBIUS``."""
+        first = self.games.members[0].default_coefficient_basis
+        if all(first.matches(game.default_coefficient_basis) for game in self.games.members[1:]):
+            return first
+        return MOEBIUS
+
+    def _can_forward_basis(self, basis: FinitePlayerBasis) -> bool:
+        """Return whether forwarding ``basis`` linearly avoids narrow integer subtraction overflow."""
+        if isinstance(basis, CoalitionBasis):
+            return False
+        if basis.requires_inexact or basis.weight_parameters:
+            return True
+        outer_dtype = self.dtype
+        return all(
+            not jnp.issubdtype(game.dtype, jnp.integer)
+            or game.dtype == outer_dtype
+            or isinstance(game, KnownAdditivity)
+            for game in self.games.members
         )
 
-    def _linear_basis_query(
+    @override
+    def _forward_coefficients(
         self,
         interaction: FiniteCoalition,
-        basis: Basis,
-        is_empty: Bool[jax.Array, "..."],
-    ) -> Shaped[V, "..."]:
-        """Forward a Möbius or Fourier query linearly to children and add ``bias`` on empty sets."""
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward basis coefficient queries linearly to component games and apply ``bias``."""
+        if not self._can_forward_basis(basis):
+            return NotImplemented
         terms = tuple(game.coefficients(interaction, basis=basis) for game in self.games.members)
-        result = _weighted_sum(self.weights.members, terms)
-        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1])
-        result_b = jf.jax_broadcast_to(result, target_batch)
-        bias_b = jf.jax_broadcast_to(self.bias, target_batch)
-        is_empty_b = jnp.broadcast_to(is_empty, target_batch)
-        return cast(
-            "Shaped[V, '...']",
-            jf.jax_where(is_empty_b, jf.jax_add(result_b, bias_b), result_b),
-        )
+        combined = _weighted_sum(self.weights.members, terms)
+        result = basis.apply_constant(combined, self.bias, interaction, self.n_players)
+        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1], basis.shape)
+        return _ensure_shape(cast("Shaped[V, '...']", result), target_batch)
 
     @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Forward boolean Möbius queries linearly to component games."""
-        return self._linear_basis_query(
-            interaction, Basis.MOEBIUS, jnp.sum(interaction, axis=-1) == 0
-        )
-
-    @override
-    def _moebius_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Forward packed Möbius queries linearly to component games without unpacking."""
-        return self._linear_basis_query(
-            interaction, Basis.MOEBIUS, _packed_is_empty(interaction, self.n_players)
-        )
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Forward boolean Fourier queries linearly to component games."""
-        return self._linear_basis_query(
-            interaction, Basis.FOURIER, jnp.sum(interaction, axis=-1) == 0
-        )
-
-    @override
-    def _fourier_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Forward packed Fourier queries linearly to component games without unpacking."""
-        return self._linear_basis_query(
-            interaction, Basis.FOURIER, _packed_is_empty(interaction, self.n_players)
-        )
-
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        """Combine order-``order`` Möbius or Fourier coefficients linearly across component games."""
-        if basis in (Basis.MOEBIUS, Basis.FOURIER):
-            n_combos = math.comb(self.n_players, order)
-            known = self._known_additivity()
-            if n_combos == 0 or (known is not None and order > known):
-                return self._zeros_like_value((*self.shape, n_combos))
-            if order == 0:
-                if basis is Basis.MOEBIUS:
-                    return cast("Shaped[V, '...']", jf.jax_expand_dims(self.empty_value(), axis=-1))
-                terms = tuple(game.fourier_coefficients(order=0) for game in self.games.members)
-                combined = self._linear_combine_last_axis(terms)
-                return cast(
-                    "Shaped[V, '...']",
-                    jf.jax_add(combined, jf.jax_expand_dims(self.bias, axis=-1)),
-                )
-            terms = tuple(
-                game.coefficients(order=order, basis=basis) for game in self.games.members
+    def _forward_order_coefficients(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Combine order-``order`` coefficients linearly across component games and apply ``bias``."""
+        if not self._can_forward_basis(basis):
+            return NotImplemented
+        n_combos = math.comb(self.n_players, order)
+        target_batch = jnp.broadcast_shapes(self.shape, basis.shape)
+        if order == 0 and isinstance(basis, MoebiusBasis):
+            return cast(
+                "Shaped[V, '...']",
+                jf.jax_expand_dims(_ensure_shape(self.empty_value(), target_batch), axis=-1),
             )
-            return self._linear_combine_last_axis(terms)
-        return super(AffineGame, self)._coefficients_by_order(order, basis)
+        terms = tuple(game.coefficients(order=order, basis=basis) for game in self.games.members)
+        combined = _weighted_sum(self.weights.members, terms, expand_weight_axis=True)
+        result = basis.apply_constant_by_order(combined, self.bias, order, self.n_players)
+        return _ensure_shape(cast("Shaped[V, '...']", result), (*target_batch, n_combos))
 
 
 @typechecked

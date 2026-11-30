@@ -10,8 +10,9 @@ import pytest
 from jaxtyping import Float, Shaped
 from ndlike.protected_axis.jax import JaxAxisProtected
 
+from shapiq.basis import CoalitionBasis, coefficients_for
 from shapiq.coalition.coalition import pack_bool_coalition
-from shapiq.game import CoalitionDefinedGame, DiscreteDerivative, powerset, subset_patterns
+from shapiq.game import DiscreteDerivative, FinitePlayerGame, powerset, subset_patterns
 from shapiq.players import FinitePlayers
 
 N_PLAYERS = 4
@@ -20,7 +21,7 @@ COEFFICIENTS = jnp.array([1.0, 2.0, 3.0, 4.0])
 
 
 @dataclass
-class _CubicGame(CoalitionDefinedGame[Any, jax.Array], JaxAxisProtected["_CubicGame"]):
+class _CubicGame(FinitePlayerGame[Any, jax.Array], JaxAxisProtected["_CubicGame"]):
     """v(S) = (sum of the coefficients in S)**3; cubic so that pair derivatives depend on S."""
 
     weights: Float[jax.Array, "*batch n_players"]
@@ -35,7 +36,8 @@ class _CubicGame(CoalitionDefinedGame[Any, jax.Array], JaxAxisProtected["_CubicG
     def players(self) -> FinitePlayers:
         return self._players
 
-    def _coalition_bool(self, coalition):
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(self, coalition):
         return jnp.sum(coalition * self.weights, axis=-1) ** 3
 
 

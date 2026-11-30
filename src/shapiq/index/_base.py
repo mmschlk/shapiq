@@ -1,7 +1,7 @@
 """Interaction Indices as classes, containing weights and the resulting game type.
 
 ``DiscreteDerivativeIndex`` and ``LeastSquaresIndex`` are protocols for the two main representations of interaction indices. Algorithms accept an index through the protocol of the
-representation they use. Each Index class has a `build` method that packages the computed coefficients into an resulting game type, appropriate for the representation of the coefficients.
+representation they use. Each Index class has a `build` method that packages the computed coefficients into a resulting game type appropriate for the representation of the coefficients.
 """
 
 from abc import abstractmethod
@@ -11,37 +11,41 @@ from typing import Any, ClassVar, Protocol, override, runtime_checkable
 import jax
 import jax.numpy as jnp
 import jax.scipy as jsp
-import numpy as np
-from jaxtyping import Bool, Float, Int, Real, Shaped, UInt8
+from jaxtyping import Bool, Float, Int, Shaped, UInt8
 from ndlike.jax_like import JaxLike
 from ndlike.protected_axis.jax import JaxAxisProtected
 
-from shapiq.game import Game, SparseMoebiusGame, subset_patterns
+from shapiq.basis import (
+    BERNOULLI,
+    BetaBasis,
+    WeightedBanzhafBasis,
+)
+from shapiq.game import Game, SparseBasisGame, SparseGame, SparseMoebiusGame, subset_patterns
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
-from shapiq.value._dtype import default_float_dtype
+from shapiq.value._dtype import (
+    WeightParameter,
+    as_weight_parameter,
+    weight_parameters,
+    weight_precision,
+)
 from shapiq.value.value import JaxValue
 
 _BATCH = jnp.empty((0,), dtype=jnp.uint8)
 
-type _WeightParameter = (
-    int | float | np.integer | np.floating | Real[jax.Array | np.ndarray, "#*batch"]
-)
-
-
-def _as_weight_parameter(value: _WeightParameter) -> jax.Array:
-    """Keep Python scalars weak and explicitly typed inputs strong."""
-    return jnp.asarray(float(value) if type(value) in (int, float) else value)
-
-
-def weight_parameters(index: "DiscreteDerivativeIndex") -> tuple[jax.Array, ...]:
-    """Read the typed parameters of an index, if it declares any."""
-    return getattr(index, "weight_parameters", ())
-
-
-def _weight_precision(*params: jax.Array) -> jnp.dtype:
-    """Use at least default floating precision to form derivative weights."""
-    return jnp.result_type(default_float_dtype(), *params)
+__all__ = [
+    "AlphaBetaIndex",
+    "BanzhafIndex",
+    "CardinalInteractionIndex",
+    "DiscreteDerivativeIndex",
+    "Index",
+    "LeastSquaresIndex",
+    "SemivalueIndex",
+    "ShapleyInteractionIndex",
+    "ShapleyValueIndex",
+    "WeightedBanzhafIndex",
+    "weight_parameters",
+]
 
 
 def _log_binom(n: int, k: Int[jax.Array, "*batch"]) -> Float[jax.Array, "*batch"]:
@@ -103,10 +107,10 @@ class LeastSquaresIndex[R: Game](Index[R], Protocol):
 
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
-class CardinalInteractionIndex(DiscreteDerivativeIndex[SparseMoebiusGame[Any, Any]]):
-    """A batch of cardinal interaction indices, building a sparse Möbius game."""
+class CardinalInteractionIndex(DiscreteDerivativeIndex[SparseGame[Any, Any, Any]]):
+    """A batch of cardinal interaction indices covering orders ``0..max_order``."""
 
-    min_order: int = field(default=1, init=False)
+    min_order: int = field(default=0, init=False)
     # A required field replaces the protocol's max_order property, which would be its default.
     max_order: int = field()
 
@@ -116,7 +120,7 @@ class CardinalInteractionIndex(DiscreteDerivativeIndex[SparseMoebiusGame[Any, An
         values: Float[JaxValue, "*batch n_interactions"],
         interactions: Bool[jax.Array, "n_interactions n_players"],
         players: Shaped[FinitePlayers, "#*batch"],
-    ) -> SparseMoebiusGame[Any, Any]:
+    ) -> SparseGame[Any, Any, Any]:
         """Store the coefficients on their interaction sets, bounded by ``max_order``."""
         return SparseMoebiusGame(
             values=values, interactions=interactions, players=players, additivity=self.max_order
@@ -153,18 +157,20 @@ class SemivalueIndex(CardinalInteractionIndex):
 class WeightedBanzhafIndex[OwnerT: JaxLike[Any] = "WeightedBanzhafIndex[Any]"](
     CardinalInteractionIndex, JaxAxisProtected[OwnerT]
 ):
-    """The weighted Banzhaf index, with a single parameter p for the Bernoulli distribution.
+    """The weighted Banzhaf index, with a single parameter ``p`` for the Bernoulli distribution.
 
-    The index is the discrete-derivative fit under the weights w(|S|, |T|, n) = p**|S| * (1-p)**(n-|S|-|T|).
+    The index is the discrete-derivative fit under ``w(|S|, |T|, n) = p**|S| * (1-p)**(n-|S|-|T|)``,
+    natively stored in ``WeightedBanzhafBasis(p)`` so the resulting game is the exact
+    ``L^2(mu_p)``-optimal ``max_order``-additive approximation of the source game.
     """
 
-    p: _WeightParameter
+    p: WeightParameter
     protected_axes: ClassVar[dict[str, int]] = {"p": 0}
     broadcasted_batch: ClassVar[set[str]] = {"p"}
 
     def __post_init__(self) -> None:
         """Store ``p`` as an array, so it has a batch shape."""
-        object.__setattr__(self, "p", _as_weight_parameter(self.p))
+        object.__setattr__(self, "p", as_weight_parameter(self.p))
 
     @property
     def weight_parameters(self) -> tuple[jax.Array, ...]:
@@ -178,16 +184,32 @@ class WeightedBanzhafIndex[OwnerT: JaxLike[Any] = "WeightedBanzhafIndex[Any]"](
         """Return the weighted Banzhaf weights."""
         size = jnp.broadcast_to(size, jnp.broadcast_shapes(self.shape, size.shape))
         (p,) = self.weight_parameters
-        p = p.astype(_weight_precision(p))
+        p = p.astype(weight_precision(p))
         return p**size * (1 - p) ** (n_players - size - order)
+
+    @override
+    def build(
+        self,
+        values: Float[JaxValue, "*batch n_interactions"],
+        interactions: Bool[jax.Array, "n_interactions n_players"],
+        players: Shaped[FinitePlayers, "#*batch"],
+    ) -> SparseBasisGame[Any, Any, WeightedBanzhafBasis]:
+        """Package coefficients in ``WeightedBanzhafBasis(self.p)``."""
+        return SparseBasisGame(
+            values=values,
+            players=players,
+            interactions=interactions,
+            basis=WeightedBanzhafBasis(self.p),
+            additivity=self.max_order,
+        )
 
 
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class BanzhafIndex(WeightedBanzhafIndex["BanzhafIndex"]):
-    """The Banzhaf index, with p fixed to 1/2."""
+    """The Banzhaf index, with ``p`` fixed to ``1/2``."""
 
-    p: _WeightParameter = field(default=0.5, init=False)
+    p: WeightParameter = field(default=0.5, init=False)
     # Carry the logical batch shape without storing any elements.
     _batch: UInt8[jax.Array, "*batch 0"] = field(
         default_factory=lambda: _BATCH, kw_only=True, repr=False
@@ -203,18 +225,19 @@ class AlphaBetaIndex[OwnerT: JaxLike[Any] = "AlphaBetaIndex[Any]"](
     """The alpha-beta index, with two parameters for the Beta distribution.
 
     The discrete-derivative weights are ``w(|S|, |T|, n) = B(|S| + beta, n - |S| - |T| + alpha)
-    / B(alpha, beta)`` (Kwon & Zou, 2022, Eq. 4).
+    / B(alpha, beta)`` (Kwon & Zou, 2022, Eq. 4). Result games are stored in
+    ``BetaBasis(alpha, beta)``.
     """
 
-    alpha: _WeightParameter
-    beta: _WeightParameter
+    alpha: WeightParameter
+    beta: WeightParameter
     protected_axes: ClassVar[dict[str, int]] = {"alpha": 0, "beta": 0}
     broadcasted_batch: ClassVar[set[str]] = {"alpha", "beta"}
 
     def __post_init__(self) -> None:
         """Store alpha and beta as arrays without expanding their batches."""
-        object.__setattr__(self, "alpha", _as_weight_parameter(self.alpha))
-        object.__setattr__(self, "beta", _as_weight_parameter(self.beta))
+        object.__setattr__(self, "alpha", as_weight_parameter(self.alpha))
+        object.__setattr__(self, "beta", as_weight_parameter(self.beta))
 
     @property
     def weight_parameters(self) -> tuple[jax.Array, ...]:
@@ -227,11 +250,27 @@ class AlphaBetaIndex[OwnerT: JaxLike[Any] = "AlphaBetaIndex[Any]"](
     ) -> Float[jax.Array, "*batch"]:
         """Return the alpha-beta weights."""
         alpha, beta = self.weight_parameters
-        dtype = _weight_precision(alpha, beta)
+        dtype = weight_precision(alpha, beta)
         alpha, beta = alpha.astype(dtype), beta.astype(dtype)
         return jnp.exp(
             jsp.special.betaln(size + beta, n_players - size - order + alpha)
             - jsp.special.betaln(alpha, beta)
+        )
+
+    @override
+    def build(
+        self,
+        values: Float[JaxValue, "*batch n_interactions"],
+        interactions: Bool[jax.Array, "n_interactions n_players"],
+        players: Shaped[FinitePlayers, "#*batch"],
+    ) -> SparseGame[Any, Any, Any]:
+        """Package coefficients in ``BetaBasis(self.alpha, self.beta)``."""
+        return SparseBasisGame(
+            values=values,
+            players=players,
+            interactions=interactions,
+            basis=BetaBasis(self.alpha, self.beta),
+            additivity=self.max_order,
         )
 
 
@@ -240,10 +279,14 @@ class AlphaBetaIndex[OwnerT: JaxLike[Any] = "AlphaBetaIndex[Any]"](
 class ShapleyInteractionIndex[OwnerT: JaxLike[Any] = "ShapleyInteractionIndex[Any]"](
     AlphaBetaIndex[OwnerT]
 ):
-    """The Shapley interaction index, with alpha and beta fixed to one."""
+    """The Shapley interaction index, with ``alpha`` and ``beta`` fixed to one.
 
-    alpha: _WeightParameter = field(default=1.0, init=False)
-    beta: _WeightParameter = field(default=1.0, init=False)
+    Result games are stored in ``BERNOULLI`` (``BernoulliBasis``), whose Möbius
+    readout gives the ``k``-SII interaction coefficients.
+    """
+
+    alpha: WeightParameter = field(default=1.0, init=False)
+    beta: WeightParameter = field(default=1.0, init=False)
     # Carry the logical batch shape without storing any elements.
     _batch: UInt8[jax.Array, "*batch 0"] = field(
         default_factory=lambda: _BATCH, kw_only=True, repr=False
@@ -258,13 +301,29 @@ class ShapleyInteractionIndex[OwnerT: JaxLike[Any] = "ShapleyInteractionIndex[An
         size = jnp.broadcast_to(size, jnp.broadcast_shapes(self.shape, size.shape))
         return 1 / ((n_players - order + 1) * jsp.special.comb(n_players - order, size))
 
+    @override
+    def build(
+        self,
+        values: Float[JaxValue, "*batch n_interactions"],
+        interactions: Bool[jax.Array, "n_interactions n_players"],
+        players: Shaped[FinitePlayers, "#*batch"],
+    ) -> SparseGame[Any, Any, Any]:
+        """Package SII coefficients in ``BERNOULLI``."""
+        return SparseBasisGame(
+            values=values,
+            players=players,
+            interactions=interactions,
+            basis=BERNOULLI,
+            additivity=self.max_order,
+        )
+
 
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class ShapleyValueIndex(
     SemivalueIndex,
     ShapleyInteractionIndex["ShapleyValueIndex"],
-    LeastSquaresIndex[SparseMoebiusGame[Any, Any]],
+    LeastSquaresIndex[SparseGame[Any, Any, Any]],
 ):
     """The Shapley value: the Shapley interaction index restricted to the singletons."""
 

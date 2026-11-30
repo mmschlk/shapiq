@@ -25,3 +25,7 @@ class UnsupportedSamplerError(TypeError):
 
 class UnsupportedModelError(TypeError):
     """Raised when no converter is registered for a model's type."""
+
+
+class BasisTransformUnavailableError(TypeError):
+    """Raised when no registered transform path connects a game's bases to a target basis."""

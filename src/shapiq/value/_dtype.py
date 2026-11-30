@@ -6,9 +6,29 @@ from typing import TYPE_CHECKING, Any, cast
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jaxtyping import Shaped
+from jaxtyping import Real, Shaped
 
 from .value import JaxValue
+
+type WeightParameter = (
+    int | float | np.integer | np.floating | Real[jax.Array | np.ndarray, "#*batch"]
+)
+
+
+def as_weight_parameter(value: WeightParameter) -> jax.Array:
+    """Keep Python scalars weak and explicitly typed array inputs strong."""
+    return jnp.asarray(float(value) if type(value) in (int, float) else value)
+
+
+def weight_parameters(obj: object) -> tuple[jax.Array, ...]:
+    """Read the typed parameters declared by an index or basis, if any."""
+    return getattr(obj, "weight_parameters", ())
+
+
+def weight_precision(*params: jax.Array) -> jnp.dtype:
+    """Use at least default floating precision to form floating weights."""
+    return jnp.result_type(default_float_dtype(), *params)
+
 
 if TYPE_CHECKING:
     from jax.sharding import Sharding

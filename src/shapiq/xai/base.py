@@ -11,7 +11,7 @@ and models, e.g. NumPy, pandas, scikit-learn or torch, are called eagerly and ra
 How to call a model efficiently is up to its ``predict`` registration.
 """
 
-from abc import ABC
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from math import prod
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
@@ -27,9 +27,9 @@ from ndlike.array_like import NumpyLike
 from ndlike.jax_like import JaxLike
 from ndlike.protected_axis.jax import JaxAxisProtected
 
-from shapiq.coalition import FiniteCoalition
+from shapiq.basis import CoalitionBasis, coefficients_for
 from shapiq.game.cast import CastGame
-from shapiq.game.finite import CoalitionDefinedGame, _FiniteGame
+from shapiq.game.finite import FinitePlayerGame, _FiniteGame
 from shapiq.lazy_types import PANDAS_OUTPUT, SKLEARN_MODULE, TORCH_MODULE, TORCH_TENSOR
 from shapiq.players import FinitePlayers
 from shapiq.typing import HasShape, typechecked
@@ -173,11 +173,11 @@ def _(_: type[object]) -> None:
 @typechecked
 @dataclass(frozen=True, slots=True)
 class XAIGame[P, OwnerT: JaxLike[Any] = "XAIGame[Any, Any]"](
-    CoalitionDefinedGame[P, Float[JaxValue, "..."]],
+    FinitePlayerGame[P, Float[JaxValue, "..."]],
     JaxAxisProtected[OwnerT, Any, _FiniteGame[P]],
     ABC,
 ):
-    """A game explaining a model; ``_coalition_bool`` is left to the explanation.
+    """A game explaining a model; ``_raw_coalition_values`` is left to the explanation.
 
     ``model`` is static metadata, shared by the batch. An explicit ``output_dtype`` sets
     a strong value dtype and casts model values on evaluation.
@@ -226,10 +226,16 @@ class XAIGame[P, OwnerT: JaxLike[Any] = "XAIGame[Any, Any]"](
             return CastGame(game, None, device=device)
         return super(XAIGame, self).astype(dtype, copy=copy, device=device)
 
-    @override
-    def eval(self, coalition: FiniteCoalition) -> JaxValue:
-        """Evaluate a coalition and apply an explicit output dtype if present."""
-        value = super(XAIGame, self).eval(coalition)
+    @abstractmethod
+    def _raw_coalition_values(
+        self, coalition: Bool[jax.Array, "#*batch {self.n_players}"]
+    ) -> Float[JaxValue, "*batch"]:
+        """Evaluate raw model coalition values before optional ``output_dtype`` casting."""
+
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(self, coalition: Bool[jax.Array, "#*batch {self.n_players}"]) -> JaxValue:
+        """Evaluate a coalition and apply an explicit ``output_dtype`` if present."""
+        value = self._raw_coalition_values(coalition)
         if self.output_dtype is not None:
             return value.astype(self.output_dtype, copy=False)
         return value
@@ -258,7 +264,7 @@ def check_input_shape(name: str, data: HasShape, input_shape: tuple[int, ...]) -
 class LocalXAIGame[In: HasShape, P, OwnerT: JaxLike[Any] = "LocalXAIGame[Any, Any, Any]"](
     XAIGame[P, OwnerT], ABC
 ):
-    """Explain the inputs ``x_explain`` against a ``background``; ``_coalition_bool`` is still open.
+    """Explain the inputs ``x_explain`` against a ``background``; ``_raw_coalition_values`` is still open.
 
     Both datasets stay in the model's own format ``In``, e.g. a tensor or a DataFrame, as static
     metadata. ``x_explain`` has the shape ``(*batch, *input_shape)``: the axes before the

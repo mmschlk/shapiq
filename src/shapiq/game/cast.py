@@ -6,16 +6,18 @@ from typing import TYPE_CHECKING, Any, ClassVar, override
 import jax
 import jax.numpy as jnp
 from flextype import CastUnavailable, castmethod, try_cast
-from jaxtyping import Bool, Shaped, UInt8
+from jaxtyping import Shaped
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
+from shapiq.basis import CoalitionBasis, FinitePlayerBasis, coefficients_for
+from shapiq.coalition import FiniteCoalition
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
 from shapiq.value import Value
 from shapiq.value._dtype import _resolve_dtype, cast_value, is_numeric_dtype
 
 from .dense import DenseCoalitionGame
-from .finite import Basis, CoalitionDefinedGame, FinitePlayerGame, _FiniteGame
+from .finite import FinitePlayerGame, KnownAdditivity, _FiniteGame
 
 if TYPE_CHECKING:
     from jax.sharding import Sharding
@@ -26,7 +28,7 @@ if TYPE_CHECKING:
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class CastGame[P, V: Value, GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame[P, V]](
-    CoalitionDefinedGame[P, V],
+    FinitePlayerGame[P, V],
     JaxAxisProtected["CastGame[P, V, GameT]", Any, _FiniteGame[P]],
 ):
     """Cast or place each evaluated value, keeping the child game on its original device.
@@ -128,57 +130,50 @@ class CastGame[P, V: Value, GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame
             return self._cast_value(self.game._zeros_like_value(shape))  # noqa: SLF001
         return super(CastGame, self)._zeros_like_value(shape)
 
+    @property
     @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Inherit the wrapped game's default coefficient basis."""
+        return self.game.default_coefficient_basis
+
+    def _commutes_with(self, basis: FinitePlayerBasis) -> bool:
+        """Return whether applying this cast commutes with taking ``basis`` coefficients."""
+        if self.target_dtype is None:
+            return True
+        if basis.requires_inexact or basis.weight_parameters or not self._preserves_additivity():
+            return False
+        return not (
+            jnp.issubdtype(self.game.dtype, jnp.integer)
+            and self.target_dtype != self.game.dtype
+            and not isinstance(self.game, KnownAdditivity)
+        )
+
+    @coefficients_for(CoalitionBasis, encoding="both")
+    def _eval_coalition(self, coalition: FiniteCoalition) -> Shaped[V, "..."]:
+        """Evaluate the wrapped game on ``coalition`` and cast the resulting values."""
         return self._cast_value(self.game.eval(coalition))
 
     @override
-    def _coalition_packed(
-        self, coalition: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        return self._cast_value(self.game.eval(coalition))
+    def _forward_coefficients(
+        self,
+        interaction: FiniteCoalition,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward coefficient queries when this cast commutes with ``basis``."""
+        if isinstance(basis, CoalitionBasis) or not self._commutes_with(basis):
+            return NotImplemented
+        return self._cast_value(self.game.coefficients(interaction, basis=basis))
 
     @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self._preserves_additivity():
-            return self._cast_value(self.game.moebius_coefficients(interaction))
-        return super(CastGame, self)._moebius_bool(interaction)
-
-    @override
-    def _moebius_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self._preserves_additivity():
-            return self._cast_value(self.game.moebius_coefficients(interaction))
-        return super(CastGame, self)._moebius_packed(interaction)
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self.target_dtype is None:
-            return self._cast_value(self.game.fourier_coefficients(interaction))
-        return super(CastGame, self)._fourier_bool(interaction)
-
-    @override
-    def _fourier_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self.target_dtype is None:
-            return self._cast_value(self.game.fourier_coefficients(interaction))
-        return super(CastGame, self)._fourier_packed(interaction)
-
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        if basis is Basis.MOEBIUS and self._preserves_additivity():
-            return self._cast_value(self.game.moebius_coefficients(order=order))
-        if basis is Basis.FOURIER and self.target_dtype is None:
-            return self._cast_value(self.game.fourier_coefficients(order=order))
-        return super(CastGame, self)._coefficients_by_order(order, basis)
+    def _forward_order_coefficients(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward static-order coefficient queries when this cast commutes with ``basis``."""
+        if isinstance(basis, CoalitionBasis) or not self._commutes_with(basis):
+            return NotImplemented
+        return self._cast_value(self.game.coefficients(order=order, basis=basis))
 
     @castmethod(DenseCoalitionGame, cost=1.0)
     def _as_dense_coalition(self) -> DenseCoalitionGame[P]:

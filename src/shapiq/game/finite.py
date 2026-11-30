@@ -1,9 +1,7 @@
-"""Finite-player games, discrete game bases, native-basis base classes, and additivity."""
+"""Finite-player games, extensible basis coefficient dispatch, and additivity."""
 
-import math
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
-from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, overload, override
 
 import jax
@@ -13,23 +11,19 @@ from jaxtyping import Bool, Shaped, TypeCheckError, UInt8
 from ndlike import jax_functions as jf
 from ndlike.jax_like import JaxLike, JaxLikeImplementation
 
+from shapiq.basis import COALITION, MOEBIUS, FinitePlayerBasis
+from shapiq.basis.registry import (
+    has_coefficient_implementation,
+    registered_singleton_bases,
+    resolve_coefficients,
+    resolve_order_coefficients,
+)
 from shapiq.coalition import FiniteCoalition
-from shapiq.coalition.coalition import unpack_bool_coalition
+from shapiq.coalition.coalition import subset_patterns
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
 from shapiq.value import Value
 
-from ._transforms import (
-    _coalition_by_fourier,
-    _coalition_by_moebius,
-    _fourier_by_moebius,
-    _fourier_coefficients_by_eval,
-    _moebius_by_fourier,
-    _moebius_coefficients_by_eval,
-    _moebius_zero_like,
-    _order_interactions,
-    subset_patterns,
-)
 from .base import Game
 
 if TYPE_CHECKING:
@@ -43,29 +37,36 @@ if TYPE_CHECKING:
 type _FiniteGame[P] = FinitePlayerGame[P, Value]  # noqa: PYI047 - imported by finite-game subclasses
 
 
-class Basis(Enum):
-    """Supported discrete linear bases for finite cooperative games."""
+class _FinitePlayerGameMeta(type(Game)):
+    """Enforce at instantiation that concrete finite games provide at least one basis kernel."""
 
-    COALITION = "coalition"
-    MOEBIUS = "moebius"
-    FOURIER = "fourier"
+    if not TYPE_CHECKING:
+
+        @override
+        def __call__(cls, *args: Any, **kwargs: Any) -> Any:
+            if issubclass(cls, FinitePlayerGame) and not has_coefficient_implementation(cls):
+                msg = (
+                    f"Can't instantiate {cls.__name__}: register at least one basis implementation "
+                    "via @coefficients_for(...) or register_coefficients(...), or override "
+                    "_forward_coefficients."
+                )
+                raise TypeError(msg)
+            return super().__call__(*args, **kwargs)
 
 
-class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
-    """A finite-player game supporting Coalition, Möbius, and Fourier basis queries.
+class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V], metaclass=_FinitePlayerGameMeta):
+    """A finite-player game supporting extensible discrete basis queries and additivity.
 
-    Subclasses implement the three boolean basis hooks ``_coalition_bool``,
-    ``_moebius_bool``, and ``_fourier_bool``, or inherit from one of the three
-    native-basis base classes (``CoalitionDefinedGame``, ``MoebiusDefinedGame``,
-    ``FourierDefinedGame``) to implement one native hook and inherit conversions
-    for the other two. Packed ``uint8`` hooks default to unpacking and calling
-    the matching boolean hook; representations with native packed support (such
-    as ``DenseGame`` or lazy wrappers) may override them.
+    Concrete subclasses declare one or more direct basis implementations using
+    ``@coefficients_for(BasisCls, encoding=...)`` (or externally via
+    ``register_coefficients``), or forward queries as algebraic wrappers via
+    ``_forward_coefficients``. Both ``bool`` and packed ``uint8`` encodings are
+    adapted automatically when only one encoding is registered.
 
-    Hooks own value-batch broadcasting; public entry points validate coalitions
-    and interactions against the players and game batch and check that the
-    returned value's logical shape is the broadcasted batch. Packed
-    implementations must ignore unused bits in the final input byte.
+    ``eval(coalition)`` / ``__call__(coalition)`` always evaluates the game in the
+    Coalition basis (``COALITION``). ``moebius_coefficients(...)`` and
+    ``contributions()`` always read Möbius coordinates (``MOEBIUS``).
+    ``coefficients(...)`` defaults to ``self.default_coefficient_basis``.
     """
 
     # Defer NumPy ufuncs (e.g., ``np.array(1.0) + game``) to game reflected operators.
@@ -81,6 +82,33 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
     def n_players(self) -> int:
         """Return the number of players in each game, which is constant across the batch."""
         return self.players.n_players
+
+    @property
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Return the default basis used by ``coefficients(...)`` when ``basis=None``."""
+        return MOEBIUS
+
+    def _direct_bases(self) -> tuple[FinitePlayerBasis, ...]:
+        """Return concrete basis instances directly implemented by this game."""
+        return registered_singleton_bases(type(self))
+
+    def _forward_coefficients(
+        self,
+        interaction: FiniteCoalition,
+        basis: FinitePlayerBasis,
+    ) -> Any:  # noqa: ANN401 - returns Shaped[V, "..."] or NotImplemented
+        """Optional wrapper hook forwarding coefficient queries to child games."""
+        del interaction, basis
+        return NotImplemented
+
+    def _forward_order_coefficients(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Any:  # noqa: ANN401 - returns Shaped[V, "..."] or NotImplemented
+        """Optional wrapper hook forwarding static-order coefficient queries to child games."""
+        del order, basis
+        return NotImplemented
 
     def _zeros_like_value(self, shape: tuple[int, ...]) -> Shaped[V, "..."]:
         """Construct zero values of logical ``shape`` matching this game's value type."""
@@ -148,6 +176,7 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
     def contributions(self) -> Shaped[V, "..."]:
         """Return singleton Möbius coefficients in canonical player order.
 
+        Always uses ``MOEBIUS`` regardless of ``default_coefficient_basis``.
         Returns an array-like value with logical shape
         ``(*self.shape, self.n_players)``, equivalent to
         ``self.moebius_coefficients(order=1)``.
@@ -160,7 +189,7 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
         interaction: FiniteCoalition,
         *,
         order: None = None,
-        basis: Basis = Basis.MOEBIUS,
+        basis: FinitePlayerBasis | None = None,
     ) -> Shaped[V, "..."]: ...
 
     @overload
@@ -169,18 +198,19 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
         interaction: None = None,
         *,
         order: int,
-        basis: Basis = Basis.MOEBIUS,
+        basis: FinitePlayerBasis | None = None,
     ) -> Shaped[V, "..."]: ...
 
     def _coefficients(
         self,
         interaction: FiniteCoalition | None,
         order: int | None,
-        basis: Basis,
+        basis: FinitePlayerBasis | None,
     ) -> Shaped[V, "..."]:
         """Validate and route coefficient queries for ``basis``."""
-        if not isinstance(basis, Basis):
-            msg = f"basis must be a Basis member, got {type(basis).__name__}."
+        target = self.default_coefficient_basis if basis is None else basis
+        if not isinstance(target, FinitePlayerBasis):
+            msg = f"basis must be a FinitePlayerBasis instance, got {type(target).__name__}."
             raise TypeError(msg)
         if (interaction is None) == (order is None):
             msg = "Specify either interaction or order, not both."
@@ -192,31 +222,38 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
             if order < 0:
                 msg = "order must be nonnegative."
                 raise ValueError(msg)
-            return self._coefficients_by_order(order, basis)
+            return self._validate_and_dispatch_order(order, target)
         if interaction is None:  # pragma: no cover - unreachable guard for type narrowing
             msg = "Specify either interaction or order."
             raise TypeError(msg)
-        return self._validate_and_dispatch(interaction, basis)
+        return self._validate_and_dispatch(interaction, target)
 
     def coefficients(
         self,
         interaction: FiniteCoalition | None = None,
         *,
         order: int | None = None,
-        basis: Basis = Basis.MOEBIUS,
+        basis: FinitePlayerBasis | None = None,
     ) -> Shaped[V, "..."]:
         """Return coefficients in ``basis`` for explicit interactions or all interactions of ``order``.
 
         Pass either ``interaction`` (boolean or packed ``uint8``, possibly
         mixed-order) or keyword ``order`` (nonnegative integer), not both.
-        Defaults to ``Basis.MOEBIUS``.
+        Defaults to ``self.default_coefficient_basis``.
+
+        For ``order=k``, the trailing axis aligns with ``self.players.interactions(order=k)``:
+
+        .. code-block:: python
+
+            terms = game.players.interactions(order=2)
+            values = game.coefficients(order=2)
+            # For every j: values[..., j] == game.coefficients(terms[j])
 
         Raises:
             TypeError: Both or neither of ``interaction`` and ``order`` were
                 supplied, ``order`` is not an integer, or ``basis`` is not a
-                ``Basis`` member.
-            ValueError: ``order`` is negative or ``interaction`` has an
-                inadmissible batch shape.
+                ``FinitePlayerBasis`` instance.
+            ValueError: ``order`` is negative or batch shapes are inadmissible.
         """
         return self._coefficients(interaction, order, basis)
 
@@ -243,46 +280,7 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
         order: int | None = None,
     ) -> Shaped[V, "..."]:
         """Return Möbius coefficients for explicit interactions or all interactions of ``order``."""
-        return self._coefficients(interaction, order, Basis.MOEBIUS)
-
-    @overload
-    def fourier_coefficients(
-        self,
-        interaction: FiniteCoalition,
-        *,
-        order: None = None,
-    ) -> Shaped[V, "..."]: ...
-
-    @overload
-    def fourier_coefficients(
-        self,
-        interaction: None = None,
-        *,
-        order: int,
-    ) -> Shaped[V, "..."]: ...
-
-    def fourier_coefficients(
-        self,
-        interaction: FiniteCoalition | None = None,
-        *,
-        order: int | None = None,
-    ) -> Shaped[V, "..."]:
-        """Return Fourier coefficients for explicit interactions or all interactions of ``order``."""
-        return self._coefficients(interaction, order, Basis.FOURIER)
-
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        """Compute all coefficients of static size ``order`` in ``basis``."""
-        n_combos = math.comb(self.n_players, order)
-        if n_combos == 0:
-            return self._zeros_like_value((*self.shape, 0))
-        known = self._known_additivity()
-        if basis in (Basis.MOEBIUS, Basis.FOURIER) and known is not None and order > known:
-            return self._zeros_like_value((*self.shape, n_combos))
-        patterns = _order_interactions(self.n_players, order).reshape(
-            n_combos, *(1,) * self.ndim, self.n_players
-        )
-        coeffs = self._validate_and_dispatch(patterns, basis)
-        return cast("Shaped[V, '...']", jf.jax_moveaxis(coeffs, 0, -1))
+        return self._coefficients(interaction, order, MOEBIUS)
 
     @overload
     def sum(
@@ -423,73 +421,42 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V]):
         self,
         coalition: Bool[jax.Array, "... {self.n_players}"]
         | UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"],
-        basis: Basis,
+        basis: FinitePlayerBasis,
     ) -> Shaped[V, "..."]:
-        """Validate and dispatch finite coalitions/interactions to the matching basis hook.
+        """Validate and dispatch finite coalitions/interactions to the basis resolver.
 
         Raises:
-            ValueError: The coalition/interaction batch is inadmissible for this game.
+            ValueError: The coalition/interaction or basis batch is inadmissible for this game.
             TypeCheckError: The representation or returned value shape is invalid.
         """
         try:
-            shape = jnp.broadcast_shapes(self.shape, coalition.shape[:-1])
+            shape = jnp.broadcast_shapes(self.shape, coalition.shape[:-1], basis.shape)
         except ValueError as error:
-            msg = "Inadmissible coalition batch."
+            msg = "Inadmissible coalition or basis batch."
             raise ValueError(msg) from error
-        is_bool = coalition.dtype == jnp.bool_
-        if basis is Basis.COALITION:
-            value = (
-                self._coalition_bool(coalition) if is_bool else self._coalition_packed(coalition)
-            )
-        elif basis is Basis.MOEBIUS:
-            value = self._moebius_bool(coalition) if is_bool else self._moebius_packed(coalition)
-        else:
-            value = self._fourier_bool(coalition) if is_bool else self._fourier_packed(coalition)
+        value = resolve_coefficients(self, coalition, basis)
         if isinstance(value, (jax.Array, JaxLike)) and value.shape != shape:
             msg = f"Invalid return value shape {value.shape}; expected {shape}."
             raise TypeCheckError(msg)
         return value
 
+    def _validate_and_dispatch_order(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Shaped[V, "..."]:
+        """Validate basis batch compatibility and dispatch static-order coefficient queries."""
+        try:
+            jnp.broadcast_shapes(self.shape, basis.shape)
+        except ValueError as error:
+            msg = "Inadmissible basis batch."
+            raise ValueError(msg) from error
+        return resolve_order_coefficients(self, order, basis)
+
     @override
     def _eval(self, coalition: FiniteCoalition) -> Shaped[V, "..."]:
         """Evaluate coalitions in the Coalition (standard) basis."""
-        return self._validate_and_dispatch(coalition, Basis.COALITION)
-
-    @abstractmethod
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Evaluate boolean coalitions in the Coalition basis, broadcasting with the game batch."""
-
-    def _coalition_packed(
-        self, coalition: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Evaluate packed coalitions in the Coalition basis; defaults to unpacking."""
-        return self._coalition_bool(unpack_bool_coalition(coalition, self.n_players))
-
-    @abstractmethod
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Möbius coefficients for boolean interactions, broadcasting with the game batch."""
-
-    def _moebius_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Compute Möbius coefficients for packed interactions; defaults to unpacking."""
-        return self._moebius_bool(unpack_bool_coalition(interaction, self.n_players))
-
-    @abstractmethod
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Fourier coefficients for boolean interactions, broadcasting with the game batch."""
-
-    def _fourier_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Compute Fourier coefficients for packed interactions; defaults to unpacking."""
-        return self._fourier_bool(unpack_bool_coalition(interaction, self.n_players))
+        return self._validate_and_dispatch(coalition, COALITION)
 
 
 class _KnownAdditivityBase[P, V: Value](FinitePlayerGame[P, V]):
@@ -518,13 +485,14 @@ if TYPE_CHECKING:
 
         Direct subclasses store ``_additivity: int`` and inherit ``additivity()`` and
         ``_known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
-        ``SumReductionGame``, and ``CastGame``) also satisfy ``isinstance(game, KnownAdditivity)``
-        whenever their propagated ``_known_additivity()`` is not ``None``.
+        ``SumReductionGame``, and ``CastGame``) and ``SparseBasisGame`` instances whose
+        basis preserves additivity also satisfy ``isinstance(game, KnownAdditivity)``
+        whenever their ``_known_additivity()`` is not ``None``.
         """
 else:
 
-    class _KnownAdditivityMeta(type(FinitePlayerGame)):
-        """Enable ``isinstance(game, KnownAdditivity)`` for wrappers with known static bounds."""
+    class _KnownAdditivityMeta(_FinitePlayerGameMeta):
+        """Enable ``isinstance(game, KnownAdditivity)`` for games with known static bounds."""
 
         @override
         def __instancecheck__(self, instance: object) -> bool:
@@ -537,141 +505,7 @@ else:
 
         Direct subclasses store ``_additivity: int`` and inherit ``additivity()`` and
         ``_known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
-        ``SumReductionGame``, and ``CastGame``) also satisfy ``isinstance(game, KnownAdditivity)``
-        whenever their propagated ``_known_additivity()`` is not ``None``.
+        ``SumReductionGame``, and ``CastGame``) and ``SparseBasisGame`` instances whose
+        basis preserves additivity also satisfy ``isinstance(game, KnownAdditivity)``
+        whenever their ``_known_additivity()`` is not ``None``.
         """
-
-
-class CoalitionDefinedGame[P, V: Value](FinitePlayerGame[P, V]):
-    """A finite-player game whose native representation is the Coalition basis.
-
-    Leaves ``_coalition_bool`` abstract and supplies default Möbius (subset
-    inversion) and Fourier (Walsh-Hadamard sum) conversions.
-    """
-
-    @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Möbius coefficients by subset inversion."""
-        return cast(
-            "Shaped[V, '...']",
-            _moebius_coefficients_by_eval(
-                cast("FinitePlayerGame[P, Any]", self),
-                interaction,
-                bound=self._known_additivity(),
-            ),
-        )
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Fourier coefficients by summing all coalition evaluations."""
-        return cast(
-            "Shaped[V, '...']",
-            _fourier_coefficients_by_eval(cast("FinitePlayerGame[P, Any]", self), interaction),
-        )
-
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        """Cap subset inversion statically at ``order`` for Möbius order queries."""
-        if basis is Basis.MOEBIUS:
-            n_combos = math.comb(self.n_players, order)
-            known = self._known_additivity()
-            bound = self.n_players if known is None else min(known, self.n_players)
-            if order > bound or n_combos == 0:
-                return cast(
-                    "Shaped[V, '...']",
-                    _moebius_zero_like(
-                        cast("FinitePlayerGame[P, Any]", self), (*self.shape, n_combos)
-                    ),
-                )
-            patterns = _order_interactions(self.n_players, order).reshape(
-                n_combos, *(1,) * self.ndim, self.n_players
-            )
-            coeffs = _moebius_coefficients_by_eval(
-                cast("FinitePlayerGame[P, Any]", self),
-                patterns,
-                bound=known,
-                max_order=order,
-            )
-            return cast("Shaped[V, '...']", jf.jax_moveaxis(coeffs, 0, -1))
-        return super()._coefficients_by_order(order, basis)
-
-
-class MoebiusDefinedGame[P, V: Value](FinitePlayerGame[P, V]):
-    """A finite-player game whose native representation is the Möbius basis.
-
-    Leaves ``_moebius_bool`` abstract and supplies default Coalition (subset
-    sum) and Fourier conversions.
-    """
-
-    @override
-    def empty_value(self) -> Shaped[V, "..."]:
-        """Return ``v(empty) = m(empty)`` directly from the native Möbius hook."""
-        return self.moebius_coefficients(jnp.zeros((self.n_players,), dtype=bool))
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Evaluate coalitions by summing subset Möbius coefficients."""
-        return cast(
-            "Shaped[V, '...']",
-            _coalition_by_moebius(
-                cast("FinitePlayerGame[P, Any]", self),
-                coalition,
-                bound=self._known_additivity(),
-            ),
-        )
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Fourier coefficients from superset Möbius coefficients."""
-        return cast(
-            "Shaped[V, '...']",
-            _fourier_by_moebius(
-                cast("FinitePlayerGame[P, Any]", self),
-                interaction,
-                bound=self._known_additivity(),
-            ),
-        )
-
-
-class FourierDefinedGame[P, V: Value](FinitePlayerGame[P, V]):
-    """A finite-player game whose native representation is the Fourier basis.
-
-    Leaves ``_fourier_bool`` abstract and supplies default Coalition and Möbius
-    conversions.
-    """
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Evaluate coalitions by summing parity-weighted Fourier coefficients."""
-        return cast(
-            "Shaped[V, '...']",
-            _coalition_by_fourier(
-                cast("FinitePlayerGame[P, Any]", self),
-                coalition,
-                bound=self._known_additivity(),
-            ),
-        )
-
-    @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Compute Möbius coefficients from superset Fourier coefficients."""
-        return cast(
-            "Shaped[V, '...']",
-            _moebius_by_fourier(
-                cast("FinitePlayerGame[P, Any]", self),
-                interaction,
-                bound=self._known_additivity(),
-            ),
-        )

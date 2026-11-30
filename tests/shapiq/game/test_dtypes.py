@@ -17,6 +17,7 @@ from shapiq.game import (
     CastGame,
     DenseCoalitionGame,
     DenseFourierGame,
+    DenseGame,
     DenseMoebiusGame,
     DiscreteDerivative,
     MappedGame,
@@ -120,7 +121,7 @@ def test_cast_game_keeps_native_packed_evaluation_and_uses_fast_dense_cast(monke
         pytest.fail("Packed evaluation must forward packed coalitions.")
 
     with monkeypatch.context() as patch:
-        patch.setattr(DenseCoalitionGame, "_coalition_bool", unexpected_bool)
+        patch.setattr(DenseGame, "_lookup_bool", unexpected_bool)
         value = jax.jit(lambda g, c: g(c))(converted, pack_bool_coalition(players.full_coalition()))
         assert value == 4
         assert not value.weak_type

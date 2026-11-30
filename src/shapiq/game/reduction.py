@@ -12,27 +12,32 @@ import jax.numpy as jnp
 import numpy as np
 from flextype import CastUnavailable, castmethod, try_cast
 from jax.core import Tracer
-from jaxtyping import Bool, Shaped, UInt8
+from jaxtyping import Shaped
 from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
+from shapiq.basis import (
+    MOEBIUS,
+    CoalitionBasis,
+    FinitePlayerBasis,
+    MoebiusBasis,
+    coefficients_for,
+)
 from shapiq.coalition import FiniteCoalition
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
 from shapiq.value import Value
-from shapiq.value._dtype import op_spec, validate_numeric_dtype, validate_numeric_value
+from shapiq.value._dtype import (
+    op_spec,
+    resolve_weight_dtype,
+    validate_numeric_dtype,
+    validate_numeric_value,
+)
 
-from ._transforms import _scale_by_pow2
 from .arithmetic import _ensure_shape
 from .base import Game
 from .dense import DenseCoalitionGame
-from .finite import (
-    Basis,
-    CoalitionDefinedGame,
-    FinitePlayerGame,
-    MoebiusDefinedGame,
-    _FiniteGame,
-)
+from .finite import FinitePlayerGame, _FiniteGame
 
 if TYPE_CHECKING:
     from jax.typing import DTypeLike
@@ -189,10 +194,7 @@ def _child_value_leaf_specs(child: FinitePlayerGame[Any, Any]) -> tuple[jax.Shap
     """Inspect every leaf dtype and ``weak_type`` of ``child``'s values without calling ``eval``."""
     if type(child)._zeros_like_value is not FinitePlayerGame._zeros_like_value:  # noqa: SLF001 - internal lazy zero hook
         template: object = child._zeros_like_value(())  # noqa: SLF001 - internal lazy zero hook
-    elif type(child).empty_value not in (
-        FinitePlayerGame.empty_value,
-        MoebiusDefinedGame.empty_value,
-    ):
+    elif type(child).empty_value is not FinitePlayerGame.empty_value:
         try:
             template = jax.eval_shape(child.empty_value)
         except Exception:  # noqa: BLE001 - eager-only games may fail abstract tracing
@@ -233,7 +235,7 @@ class ReductionGame[
     GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame[Any, Any],
     OwnerT: "ReductionGame[Any, Any, Any, Any]" = "ReductionGame[Any, Any, Any, Any]",
 ](
-    CoalitionDefinedGame[P, V],
+    FinitePlayerGame[P, V],
     JaxAxisProtected[OwnerT, Any, _FiniteGame[P]],
 ):
     """Abstract lazy reduction game protecting one flattened trailing reduction axis."""
@@ -353,23 +355,10 @@ class ReductionGame[
     def _reduce(self, values: Shaped[Value, "..."]) -> Shaped[V, "..."]:
         """Reduce evaluated child values along their final logical axis ``axis=-1``."""
 
+    @coefficients_for(CoalitionBasis, encoding="both")
     def _eval_child(self, coalition: FiniteCoalition) -> Shaped[V, "..."]:
         """Evaluate the underlying game over the protected axis and reduce along ``axis=-1``."""
         return self._reduce(self.game.eval(coalition[..., None, :]))
-
-    @override
-    def _coalition_bool(
-        self, coalition: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        """Forward boolean coalitions lazily across the protected axis and reduce."""
-        return self._eval_child(coalition)
-
-    @override
-    def _coalition_packed(
-        self, coalition: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        """Forward packed coalitions lazily across the protected axis without unpacking."""
-        return self._eval_child(coalition)
 
     @classmethod
     @override
@@ -431,6 +420,7 @@ class SumReductionGame[
     """
 
     output_dtype: Any = field(default=None, kw_only=True)
+    _shared_basis_on_reduced: bool = field(default=False, init=False, repr=False)
 
     if TYPE_CHECKING:
 
@@ -488,8 +478,40 @@ class SumReductionGame[
             else validate_numeric_dtype(self.output_dtype, "SumReductionGame output_dtype")
         )
         object.__setattr__(self, "output_dtype", resolved_dtype)
+        orig_game = self.game
+        shared_basis = False
+        if isinstance(orig_game, FinitePlayerGame):
+            orig_basis = orig_game.default_coefficient_basis
+            if orig_basis.ndim == 0:
+                shared_basis = True
+            else:
+                try:
+                    reduced_axes = _normalize_reduction_axes(axis, orig_game.ndim)
+                    offset = orig_game.ndim - orig_basis.ndim
+                    b_reduced = tuple(
+                        bk for bk in range(orig_basis.ndim) if (offset + bk) in reduced_axes
+                    )
+                    shared_basis = all(orig_basis.shape[bk] == 1 for bk in b_reduced)
+                except (TypeError, ValueError):
+                    shared_basis = False
+        object.__setattr__(self, "_shared_basis_on_reduced", shared_basis)
         super(SumReductionGame, self).__post_init__(axis, keepdims)
         validate_numeric_value(self.game, "SumReductionGame game")
+
+    @classmethod
+    @override
+    def _combine_sequence_metadata(
+        cls,
+        items: Sequence["SumReductionGame[Any, Any, Any]"],
+        *,
+        func: Callable[..., Any] | None,
+    ) -> dict[str, Any]:
+        """Combine dtype signature and shared-basis metadata across stacked/concatenated sums."""
+        meta = super(SumReductionGame, cls)._combine_sequence_metadata(items, func=func)
+        return {
+            **meta,
+            "_shared_basis_on_reduced": all(item._shared_basis_on_reduced for item in items),  # noqa: SLF001
+        }
 
     def _is_linear_sum(self) -> bool:
         """Return whether summing preserves every child leaf dtype (exact linearity)."""
@@ -536,14 +558,26 @@ class SumReductionGame[
             jf.jax_sum(values, axis=axis, dtype=dtype),
         )
 
-    def _basis_sum_dtype(self, basis: Basis) -> jnp.dtype | None:
-        """Return the reduction dtype for ``basis``, avoiding integer truncation on Fourier."""
-        if (
-            basis is Basis.FOURIER
-            and self.output_dtype is not None
-            and not jnp.issubdtype(self.output_dtype, jnp.inexact)
-        ):
+    @property
+    @override
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Propagate a shared child default basis across the reduced axis, else fall back to ``MOEBIUS``."""
+        child_basis = self.game.default_coefficient_basis
+        if child_basis.ndim == 0:
+            return child_basis
+        if child_basis.shape[-1] == 1:
+            return cast("FinitePlayerBasis", child_basis.squeeze(axis=-1))
+        if self._shared_basis_on_reduced and self.n_reduced > 0:
+            return cast("FinitePlayerBasis", child_basis[..., 0])
+        return MOEBIUS
+
+    def _basis_sum_dtype(self, basis: FinitePlayerBasis) -> jnp.dtype | None:
+        """Return the reduction dtype for ``basis``, reconciling inexactness and basis parameters."""
+        if self.output_dtype is None:
             return None
+        params = basis.weight_parameters
+        if basis.requires_inexact or params:
+            return resolve_weight_dtype(jax.ShapeDtypeStruct((), self.output_dtype), *params)
         return self.output_dtype
 
     @override
@@ -565,15 +599,21 @@ class SumReductionGame[
         child_empty = _ensure_shape(self.game.empty_value(), self.game.shape)
         return _ensure_shape(self._reduce(child_empty), self.shape)
 
-    def _linear_basis_query(self, interaction: FiniteCoalition, basis: Basis) -> Shaped[V, "..."]:
-        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1])
+    @override
+    def _forward_coefficients(
+        self,
+        interaction: FiniteCoalition,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward basis coefficient queries linearly across the protected reduction axis."""
+        if isinstance(basis, CoalitionBasis) or not self._is_linear_sum():
+            return NotImplemented
+        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1], basis.shape)
         if self.n_reduced == 0:
-            zero = self._zeros_like_value(target_batch)
-            if basis is Basis.FOURIER:
-                return cast("Shaped[V, '...']", _scale_by_pow2(cast("Any", zero), 0))
-            return zero
+            return basis.zero_like(self, target_batch)
+        child_basis = cast("FinitePlayerBasis", basis[..., None]) if basis.ndim > 0 else basis
         child_coeffs = _ensure_shape(
-            self.game.coefficients(interaction[..., None, :], basis=basis),
+            self.game.coefficients(interaction[..., None, :], basis=child_basis),
             (*target_batch, self.n_reduced),
         )
         return _ensure_shape(
@@ -582,58 +622,32 @@ class SumReductionGame[
         )
 
     @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_sum():
-            return self._linear_basis_query(interaction, Basis.MOEBIUS)
-        return super(SumReductionGame, self)._moebius_bool(interaction)
-
-    @override
-    def _moebius_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_sum():
-            return self._linear_basis_query(interaction, Basis.MOEBIUS)
-        return super(SumReductionGame, self)._moebius_packed(interaction)
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_sum():
-            return self._linear_basis_query(interaction, Basis.FOURIER)
-        return super(SumReductionGame, self)._fourier_bool(interaction)
-
-    @override
-    def _fourier_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_sum():
-            return self._linear_basis_query(interaction, Basis.FOURIER)
-        return super(SumReductionGame, self)._fourier_packed(interaction)
-
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        if basis in (Basis.MOEBIUS, Basis.FOURIER) and self._is_linear_sum():
-            n_combos = math.comb(self.n_players, order)
-            known = self._known_additivity()
-            if n_combos == 0 or self.n_reduced == 0 or (known is not None and order > known):
-                zero = self._zeros_like_value((*self.shape, n_combos))
-                if basis is Basis.FOURIER:
-                    return cast("Shaped[V, '...']", _scale_by_pow2(cast("Any", zero), 0))
-                return zero
-            if order == 0 and basis is Basis.MOEBIUS:
-                return cast("Shaped[V, '...']", jf.jax_expand_dims(self.empty_value(), axis=-1))
-            child_coeffs = _ensure_shape(
-                self.game.coefficients(order=order, basis=basis),
-                (*self.game.shape, n_combos),
+    def _forward_order_coefficients(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward static-order coefficient queries linearly across the protected reduction axis."""
+        if isinstance(basis, CoalitionBasis) or not self._is_linear_sum():
+            return NotImplemented
+        n_combos = math.comb(self.n_players, order)
+        target_batch = jnp.broadcast_shapes(self.shape, basis.shape)
+        if self.n_reduced == 0:
+            return basis.zero_like(self, (*target_batch, n_combos))
+        if order == 0 and isinstance(basis, MoebiusBasis):
+            return cast(
+                "Shaped[V, '...']",
+                jf.jax_expand_dims(_ensure_shape(self.empty_value(), target_batch), axis=-1),
             )
-            return _ensure_shape(
-                self._sum_values(child_coeffs, axis=-2, dtype=self._basis_sum_dtype(basis)),
-                (*self.shape, n_combos),
-            )
-        return super(SumReductionGame, self)._coefficients_by_order(order, basis)
+        child_basis = cast("FinitePlayerBasis", basis[..., None]) if basis.ndim > 0 else basis
+        child_coeffs = _ensure_shape(
+            self.game.coefficients(order=order, basis=child_basis),
+            (*target_batch, self.n_reduced, n_combos),
+        )
+        return _ensure_shape(
+            self._sum_values(child_coeffs, axis=-2, dtype=self._basis_sum_dtype(basis)),
+            (*target_batch, n_combos),
+        )
 
 
 _JAX_SUM_SIGNATURE = inspect.signature(jnp.sum)

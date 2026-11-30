@@ -7,6 +7,8 @@ import jax.numpy as jnp
 import pytest
 from jaxtyping import TypeCheckError
 
+from shapiq.basis import CoalitionBasis
+from shapiq.basis.registry import _iter_direct_entries
 from shapiq.coalition.coalition import pack_bool_coalition
 from shapiq.game import DenseCoalitionGame, DenseGame, FinitePlayerGame
 from shapiq.players import FinitePlayers
@@ -154,7 +156,7 @@ def test_packed_hook_checks_game_batch_in_return_shape(monkeypatch, compiled):
     monkeypatch.setattr(jnp, "take_along_axis", lambda *args, **kwargs: jnp.zeros((1, 1)))
     DenseGame._lookup_packed.clear_cache()
     with jax.disable_jit(disable=not compiled), pytest.raises(TypeCheckError, match="return value"):
-        game._coalition_packed(coalition)
+        game._lookup_packed(coalition)
 
 
 @pytest.mark.parametrize("compiled", [False, True])
@@ -162,14 +164,15 @@ def test_packed_hook_rejects_incompatible_batches(compiled):
     game = DenseCoalitionGame(jnp.zeros((2, 8)), FinitePlayers(3))
     coalition = jnp.zeros((3, 1), dtype=jnp.uint8)
     with jax.disable_jit(disable=not compiled), pytest.raises(TypeCheckError, match="batch"):
-        game._coalition_packed(coalition)
+        game._lookup_packed(coalition)
 
 
 def test_dense_coalition_implements_native_packed_hook():
     assert issubclass(DenseCoalitionGame, FinitePlayerGame)
     assert issubclass(DenseCoalitionGame, DenseGame)
     assert "eval" not in DenseCoalitionGame.__dict__
-    assert "_coalition_packed" in DenseCoalitionGame.__dict__
+    entries = _iter_direct_entries(DenseCoalitionGame, CoalitionBasis, is_bool=False)
+    assert entries and entries[0].encoding == "packed"
 
 
 @pytest.mark.parametrize("n_players", [0, 1, 3, 8, 9, 16])

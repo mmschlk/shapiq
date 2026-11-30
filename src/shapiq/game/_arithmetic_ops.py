@@ -9,12 +9,13 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.core import Tracer
-from jaxtyping import Bool, Shaped, UInt8
+from jaxtyping import Shaped
 from ndlike import jax_functions as jf
 from ndlike.jax_like import JaxLike
 from ndlike.tuple import BroadcastTuple
 from ndlike.tuple.jax import JaxBroadcastTuple
 
+from shapiq.basis import MOEBIUS, CoalitionBasis, FinitePlayerBasis, MoebiusBasis
 from shapiq.coalition import FiniteCoalition
 from shapiq.players import Players
 from shapiq.typing import typechecked
@@ -36,7 +37,7 @@ from .arithmetic import (
     _zeros_from_arithmetic,
 )
 from .base import Game
-from .finite import Basis, FinitePlayerGame
+from .finite import FinitePlayerGame, KnownAdditivity
 
 
 def _known_int_exponent(other: object) -> int | None:
@@ -227,60 +228,61 @@ class _ScalarDivGame[
         lhs, rhs = (self.constant, values[0]) if self.reciprocal else (values[0], self.constant)
         return cast("Shaped[V, '...']", jf.jax_true_divide(lhs, rhs))
 
-    def _divide_last_axis(self, term: JaxValue) -> Shaped[V, "..."]:
-        result = jf.jax_true_divide(term, jf.jax_expand_dims(self.constant, axis=-1))
-        return _ensure_shape(cast("Shaped[V, '...']", result), (*self.shape, term.shape[-1]))
+    @property
+    @override
+    def default_coefficient_basis(self) -> FinitePlayerBasis:
+        """Inherit the child's default coefficient basis for linear scalar division."""
+        if self._is_linear_division():
+            return self.games.members[0].default_coefficient_basis
+        return MOEBIUS
 
-    def _linear_basis_query(self, interaction: FiniteCoalition, basis: Basis) -> Shaped[V, "..."]:
+    def _can_forward_basis(self, basis: FinitePlayerBasis) -> bool:
+        """Return whether forwarding ``basis`` linearly is exact without narrow integer overflow."""
+        if isinstance(basis, CoalitionBasis) or not self._is_linear_division():
+            return False
+        child = self.games.members[0]
+        return not (
+            not basis.requires_inexact
+            and not basis.weight_parameters
+            and jnp.issubdtype(child.dtype, jnp.integer)
+            and child.dtype != self.dtype
+            and not isinstance(child, KnownAdditivity)
+        )
+
+    @override
+    def _forward_coefficients(
+        self,
+        interaction: FiniteCoalition,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward basis coefficient queries linearly when dividing by a nonzero scalar."""
+        if not self._can_forward_basis(basis):
+            return NotImplemented
         child = self.games.members[0]
         result = jf.jax_true_divide(child.coefficients(interaction, basis=basis), self.constant)
-        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1])
+        target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1], basis.shape)
         return _ensure_shape(cast("Shaped[V, '...']", result), target_batch)
 
     @override
-    def _moebius_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_division():
-            return self._linear_basis_query(interaction, Basis.MOEBIUS)
-        return super(_ScalarDivGame, self)._moebius_bool(interaction)
-
-    @override
-    def _moebius_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_division():
-            return self._linear_basis_query(interaction, Basis.MOEBIUS)
-        return super(_ScalarDivGame, self)._moebius_packed(interaction)
-
-    @override
-    def _fourier_bool(
-        self, interaction: Bool[jax.Array, "... {self.n_players}"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_division():
-            return self._linear_basis_query(interaction, Basis.FOURIER)
-        return super(_ScalarDivGame, self)._fourier_bool(interaction)
-
-    @override
-    def _fourier_packed(
-        self, interaction: UInt8[jax.Array, "... bytes=({self.n_players}+7)//8"]
-    ) -> Shaped[V, "..."]:
-        if self._is_linear_division():
-            return self._linear_basis_query(interaction, Basis.FOURIER)
-        return super(_ScalarDivGame, self)._fourier_packed(interaction)
-
-    @override
-    def _coefficients_by_order(self, order: int, basis: Basis) -> Shaped[V, "..."]:
-        if basis in (Basis.MOEBIUS, Basis.FOURIER) and self._is_linear_division():
-            n_combos = math.comb(self.n_players, order)
-            known = self._known_additivity()
-            if n_combos == 0 or (known is not None and order > known):
-                return self._zeros_like_value((*self.shape, n_combos))
-            if order == 0 and basis is Basis.MOEBIUS:
-                return cast("Shaped[V, '...']", jf.jax_expand_dims(self.empty_value(), axis=-1))
-            child = self.games.members[0]
-            return self._divide_last_axis(child.coefficients(order=order, basis=basis))
-        return super(_ScalarDivGame, self)._coefficients_by_order(order, basis)
+    def _forward_order_coefficients(
+        self,
+        order: int,
+        basis: FinitePlayerBasis,
+    ) -> Any:
+        """Forward static-order coefficient queries linearly when dividing by a nonzero scalar."""
+        if not self._can_forward_basis(basis):
+            return NotImplemented
+        n_combos = math.comb(self.n_players, order)
+        target_batch = jnp.broadcast_shapes(self.shape, basis.shape)
+        if order == 0 and isinstance(basis, MoebiusBasis):
+            return cast(
+                "Shaped[V, '...']",
+                jf.jax_expand_dims(_ensure_shape(self.empty_value(), target_batch), axis=-1),
+            )
+        child = self.games.members[0]
+        term = child.coefficients(order=order, basis=basis)
+        result = jf.jax_true_divide(term, jf.jax_expand_dims(self.constant, axis=-1))
+        return _ensure_shape(cast("Shaped[V, '...']", result), (*target_batch, n_combos))
 
 
 # --- Private direct-power adapters (static int exponent vs dynamic constant leaf) ---

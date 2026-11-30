@@ -11,6 +11,7 @@ from ndlike.jax_functions import jax_multiply, jax_sum
 from ndlike.jax_like import JaxLike
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
+from shapiq.basis import CoalitionBasis, coefficients_for
 from shapiq.coalition.coalition import unpack_bool_coalition
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
@@ -18,7 +19,7 @@ from shapiq.value._dtype import op_spec
 from shapiq.value.value import JaxValue
 
 from ._transforms import powerset, subset_patterns
-from .finite import CoalitionDefinedGame, FinitePlayerGame, _FiniteGame
+from .finite import FinitePlayerGame, _FiniteGame
 
 __all__ = ["DiscreteDerivative", "powerset", "subset_patterns"]
 
@@ -70,7 +71,7 @@ def _signed_sum(values: JaxValue, signs: jax.Array) -> JaxValue:
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class DiscreteDerivative[P, V: JaxLike[Any]](
-    CoalitionDefinedGame[P, JaxValue],
+    FinitePlayerGame[P, JaxValue],
     JaxAxisProtected["DiscreteDerivative[P, V]", Any, _FiniteGame[P]],
 ):
     """The discrete derivative S ↦ Δ_T v(S) of a game with respect to interactions T.
@@ -132,8 +133,8 @@ class DiscreteDerivative[P, V: JaxLike[Any]](
         child = self.game._value_spec()  # noqa: SLF001 - internal lazy abstract dtype hook
         return op_spec(_signed_sum, child.update(shape=(1,)), 1)
 
-    @override
-    def _coalition_bool(
+    @coefficients_for(CoalitionBasis)
+    def _coalition_values(
         self, coalition: Bool[jax.Array, "#*batch {self.game.n_players}"]
     ) -> Shaped[JaxValue, "*batch"]:
         return _derivative(self.game, self.interaction, self.order, coalition)
