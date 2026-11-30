@@ -239,7 +239,7 @@ def test_reduction_game_validates_inputs_axes_and_dtypes():
             SumReductionGame(g, axis=oob_axis)
 
     for dup_axis in ((0, 0), (1, -1)):
-        with pytest.raises(ValueError, match="duplicate"):
+        with pytest.raises(ValueError, match="repeated"):
             SumReductionGame(g, axis=dup_axis)
 
     with pytest.raises((TypeError, TypeCheckError)):

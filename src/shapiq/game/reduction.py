@@ -15,6 +15,7 @@ from jax.core import Tracer
 from jaxtyping import Shaped
 from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
+from numpy.lib.array_utils import normalize_axis_tuple
 
 from shapiq.basis import (
     MOEBIUS,
@@ -52,32 +53,16 @@ def _normalize_reduction_axes(axis: object, ndim: int) -> tuple[int, ...]:
         msg = "Reduction axis must be None, an int, or a sequence of ints."
         raise TypeError(msg)
     if isinstance(axis, (int, np.integer)):
-        raw_axes: tuple[int, ...] = (int(axis),)
+        raw_axis: int | Sequence[int] = int(axis)
     elif isinstance(axis, Sequence) and not isinstance(axis, (str, bytes, bytearray)):
-        parsed: list[int] = []
-        for item in axis:
-            if isinstance(item, (bool, np.bool_)) or not isinstance(item, (int, np.integer)):
-                msg = "Reduction axis must be None, an int, or a sequence of ints."
-                raise TypeError(msg)
-            parsed.append(int(item))
-        raw_axes = tuple(parsed)
+        if any(isinstance(item, (bool, np.bool_)) for item in axis):
+            msg = "Reduction axis must be None, an int, or a sequence of ints."
+            raise TypeError(msg)
+        raw_axis = axis
     else:
         msg = "Reduction axis must be None, an int, or a sequence of ints."
         raise TypeError(msg)
-
-    normalized: list[int] = []
-    seen: set[int] = set()
-    for raw in raw_axes:
-        norm = raw + ndim if raw < 0 else raw
-        if norm < 0 or norm >= ndim:
-            msg = f"axis {raw} is out of bounds for game of dimension {ndim}."
-            raise ValueError(msg)
-        if norm in seen:
-            msg = f"duplicate value in 'axis': {axis!r}."
-            raise ValueError(msg)
-        seen.add(norm)
-        normalized.append(norm)
-    return tuple(sorted(normalized))
+    return tuple(sorted(normalize_axis_tuple(raw_axis, ndim)))
 
 
 def _validate_and_reduce_players[P](

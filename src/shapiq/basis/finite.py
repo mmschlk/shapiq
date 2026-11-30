@@ -89,6 +89,13 @@ class FinitePlayerBasis(Basis, JaxLike[Any]):
     ) -> jax.Array:
         """Evaluate basis elements ``b_T(S)`` for sparse coalition evaluation ``v(S) = sum_T c_T b_T(S)``."""
 
+    def resolved_dtype(self, value: Value | jax.ShapeDtypeStruct) -> jnp.dtype | None:
+        """Return the promoted dtype required by this basis for ``value``, or ``None`` if unchanged."""
+        params = self.weight_parameters
+        if params or (self.requires_inexact and not jnp.issubdtype(value.dtype, jnp.inexact)):
+            return resolve_weight_dtype(value, *params)
+        return None
+
     def zero_like[P, V: Value](
         self,
         game: "FinitePlayerGame[P, V]",
@@ -96,9 +103,8 @@ class FinitePlayerBasis(Basis, JaxLike[Any]):
     ) -> Shaped[V, "..."]:
         """Return zero coefficients of ``shape`` matching ``game``'s value structure and basis dtype."""
         zero = game._zeros_like_value(shape)  # noqa: SLF001 - internal lazy zero hook
-        params = self.weight_parameters
-        if self.requires_inexact or params:
-            target_dtype = resolve_weight_dtype(zero, *params)
+        target_dtype = self.resolved_dtype(zero)
+        if target_dtype is not None:
             return _promote_zero_like(zero, target_dtype)
         return zero
 
@@ -136,8 +142,7 @@ class FinitePlayerBasis(Basis, JaxLike[Any]):
         del n_players
         if order == 0:
             return cast("Shaped[V, '...']", jf.jax_add(values, jf.jax_expand_dims(bias, axis=-1)))
-        zero_bias = jf.jax_zeros_like(bias, shape=(*bias.shape, 1))
-        return cast("Shaped[V, '...']", jf.jax_add(values, zero_bias))
+        return values
 
 
 @typechecked
@@ -216,10 +221,9 @@ class MoebiusBasis(FinitePlayerBasis, JaxAxisProtected["MoebiusBasis"]):
         shape: tuple[int, ...],
     ) -> Shaped[V, "..."]:
         """Return zero Möbius coefficients matching subset-inversion integer promotion."""
-        zero = game._zeros_like_value(shape)  # noqa: SLF001 - internal lazy zero hook
         return cast(
             "Shaped[V, '...']",
-            jf.jax_sum(jf.jax_multiply(jf.jax_expand_dims(zero, axis=0), jnp.int8(1)), axis=0),
+            jf.jax_sum(game._zeros_like_value((0, *shape)), axis=0),  # noqa: SLF001 - internal lazy zero hook
         )
 
 

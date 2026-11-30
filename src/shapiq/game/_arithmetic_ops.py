@@ -37,7 +37,7 @@ from .arithmetic import (
     _zeros_from_arithmetic,
 )
 from .base import Game
-from .finite import FinitePlayerGame, KnownAdditivity
+from .finite import FinitePlayerGame, _forwarding_preserves_int_range
 
 
 def _known_int_exponent(other: object) -> int | None:
@@ -240,14 +240,7 @@ class _ScalarDivGame[
         """Return whether forwarding ``basis`` linearly is exact without narrow integer overflow."""
         if isinstance(basis, CoalitionBasis) or not self._is_linear_division():
             return False
-        child = self.games.members[0]
-        return not (
-            not basis.requires_inexact
-            and not basis.weight_parameters
-            and jnp.issubdtype(child.dtype, jnp.integer)
-            and child.dtype != self.dtype
-            and not isinstance(child, KnownAdditivity)
-        )
+        return _forwarding_preserves_int_range(self.games.members[0], self.dtype, basis)
 
     @override
     def _forward_coefficients(

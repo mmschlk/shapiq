@@ -19,7 +19,6 @@ from shapiq.coalition import FiniteCoalition
 from shapiq.coalition.coalition import pack_bool_coalition, unpack_bool_coalition
 from shapiq.errors import BasisTransformUnavailableError
 from shapiq.value import Value
-from shapiq.value._dtype import resolve_weight_dtype
 
 from .finite import FinitePlayerBasis
 
@@ -690,12 +689,12 @@ def resolve_dense_transform(
     """Apply the shortest registered dense ``O(n * 2**n)`` transform chain from ``src_basis`` to ``dst_basis``."""
     if src_basis.matches(dst_basis):
         target_batch = jnp.broadcast_shapes(table.shape[:-1], dst_basis.shape)
-        params = dst_basis.weight_parameters
-        out = table
-        if params or (dst_basis.requires_inexact and not jnp.issubdtype(out.dtype, jnp.inexact)):
-            target_dtype = resolve_weight_dtype(out, *params)
-            if out.dtype != target_dtype:
-                out = out.astype(target_dtype)
+        target_dtype = dst_basis.resolved_dtype(table)
+        out = (
+            table.astype(target_dtype)
+            if target_dtype is not None and table.dtype != target_dtype
+            else table
+        )
         return jnp.broadcast_to(out, (*target_batch, out.shape[-1]))
     found = _find_transform_path((src_basis,), dst_basis, _DENSE_TRANSFORMS)
     if found is None:

@@ -509,3 +509,18 @@ else:
         basis preserves additivity also satisfy ``isinstance(game, KnownAdditivity)``
         whenever their ``_known_additivity()`` is not ``None``.
         """
+
+
+def _forwarding_preserves_int_range(
+    child: FinitePlayerGame[Any, Any],
+    outer_dtype: jnp.dtype,
+    basis: FinitePlayerBasis,
+) -> bool:
+    """Return whether forwarding ``basis`` linearly avoids narrow integer wraparound in ``child``."""
+    return (
+        basis.requires_inexact
+        or bool(basis.weight_parameters)
+        or not jnp.issubdtype(child.dtype, jnp.integer)
+        or child.dtype == outer_dtype
+        or isinstance(child, KnownAdditivity)
+    )

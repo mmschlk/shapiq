@@ -25,12 +25,10 @@ from shapiq.basis import (
     COALITION,
     FOURIER,
     MOEBIUS,
-    BetaBasis,
     CoalitionBasis,
     FinitePlayerBasis,
     FourierBasis,
     MoebiusBasis,
-    WeightedBanzhafBasis,
     coefficients_for,
     order_coefficients_for,
 )
@@ -259,14 +257,11 @@ class SparseGame[
     ) -> Any:  # noqa: ANN401 - returns Shaped[JaxValue, "..."] or NotImplemented
         """Evaluate matching-basis lookups and registered ``O(nnz)`` sparse transforms."""
         if self.storage_basis.matches(basis):
-            params = basis.weight_parameters
-            target_dtype: jnp.dtype | None = None
-            if params or (
-                basis.requires_inexact and not jnp.issubdtype(self.values.dtype, jnp.inexact)
-            ):
-                target_dtype = resolve_weight_dtype(self.values, *params)
             out = _exact_match_lookup(
-                self.values, self.interactions, interaction, dtype=target_dtype
+                self.values,
+                self.interactions,
+                interaction,
+                dtype=basis.resolved_dtype(self.values),
             )
             target_batch = jnp.broadcast_shapes(self.shape, interaction.shape[:-1], basis.shape)
             if out.shape != target_batch:
@@ -276,30 +271,6 @@ class SparseGame[
         if fn is not None:
             return fn(self, interaction, src_basis=self.storage_basis, dst_basis=basis)
         return NotImplemented
-
-
-def _cast_basis_parameters(
-    basis: FinitePlayerBasis,
-    target_dtype: jnp.dtype,
-    *,
-    device: "jax.Device | Sharding | None",
-) -> FinitePlayerBasis | None:
-    """Narrow/place built-in parameterized basis parameters to ``target_dtype``, or return ``None``."""
-    param_dtype = (
-        jnp.finfo(target_dtype).dtype
-        if jnp.issubdtype(target_dtype, jnp.complexfloating)
-        else target_dtype
-    )
-    if isinstance(basis, WeightedBanzhafBasis):
-        p = cast_value(jnp.asarray(basis.p), param_dtype, copy=False, device=device)
-        return WeightedBanzhafBasis(p)
-    if type(basis) is BetaBasis:
-        alpha = cast_value(jnp.asarray(basis.alpha), param_dtype, copy=False, device=device)
-        beta = cast_value(jnp.asarray(basis.beta), param_dtype, copy=False, device=device)
-        return BetaBasis(alpha, beta)
-    if not basis.weight_parameters:
-        return basis if device is None else basis.to_device(device)
-    return None
 
 
 @typechecked
@@ -391,12 +362,12 @@ class SparseBasisGame[P, V: JaxLike[Any], B: FinitePlayerBasis = FinitePlayerBas
                 jax.ShapeDtypeStruct((), target), *basis.weight_parameters
             )
             if promoted != target:
-                cast_basis = _cast_basis_parameters(basis, target, device=None)
-                if cast_basis is None:
-                    from .cast import CastGame  # noqa: PLC0415
-
-                    return CastGame(self.copy() if copy else self, target, device=device)
-                basis = cast("B", cast_basis)
+                param_dtype = (
+                    jnp.finfo(target).dtype
+                    if jnp.issubdtype(target, jnp.complexfloating)
+                    else target
+                )
+                basis = basis.astype(param_dtype)
         if values is game.values and basis is game.storage_basis:
             return game
         return replace(game, values=values, storage_basis=basis)
@@ -413,13 +384,9 @@ def _register_sparse_basis_to_dense(dense_cls: type[DenseGame[Any, Any]]) -> Non
             )
             raise CastUnavailable(msg)
         values = _require_dense_values(game.values, dense_cls.__name__)
-        params = game.storage_basis.weight_parameters
-        if params or (
-            game.storage_basis.requires_inexact and not jnp.issubdtype(values.dtype, jnp.inexact)
-        ):
-            target_dtype = resolve_weight_dtype(values, *params)
-            if values.dtype != target_dtype:
-                values = values.astype(target_dtype)
+        target_dtype = game.storage_basis.resolved_dtype(values)
+        if target_dtype is not None and values.dtype != target_dtype:
+            values = values.astype(target_dtype)
         table = _scatter_basis_coefficients(values, game.interactions, game.n_players)
         transformed = resolve_dense_transform(
             table, game.n_players, game.storage_basis, dense_cls.storage_basis

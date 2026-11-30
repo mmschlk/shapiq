@@ -38,7 +38,7 @@ from shapiq.value._dtype import (
 from shapiq.value.value import JaxValue
 
 from .dense import DenseCoalitionGame
-from .finite import FinitePlayerGame, KnownAdditivity, _FiniteGame
+from .finite import FinitePlayerGame, _FiniteGame, _forwarding_preserves_int_range
 
 
 def _ensure_shape[T: JaxValue](value: Shaped[T, "..."], shape: tuple[int, ...]) -> Shaped[T, "..."]:
@@ -379,14 +379,9 @@ class AffineGame[
         """Return whether forwarding ``basis`` linearly avoids narrow integer subtraction overflow."""
         if isinstance(basis, CoalitionBasis):
             return False
-        if basis.requires_inexact or basis.weight_parameters:
-            return True
         outer_dtype = self.dtype
         return all(
-            not jnp.issubdtype(game.dtype, jnp.integer)
-            or game.dtype == outer_dtype
-            or isinstance(game, KnownAdditivity)
-            for game in self.games.members
+            _forwarding_preserves_int_range(game, outer_dtype, basis) for game in self.games.members
         )
 
     @override
@@ -423,6 +418,14 @@ class AffineGame[
         terms = tuple(game.coefficients(order=order, basis=basis) for game in self.games.members)
         combined = _weighted_sum(self.weights.members, terms, expand_weight_axis=True)
         result = basis.apply_constant_by_order(combined, self.bias, order, self.n_players)
+        if order > 0:
+            if isinstance(result, jax.Array) and isinstance(self.bias, jax.Array):
+                promoted = jnp.result_type(result.dtype, self.bias.dtype)
+                if result.dtype != promoted:
+                    result = result.astype(promoted)
+            elif type(result) is not type(self.bias):
+                zero_bias = jf.jax_zeros_like(self.bias, shape=(*self.bias.shape, 1))
+                result = jf.jax_add(result, zero_bias)
         return _ensure_shape(cast("Shaped[V, '...']", result), (*target_batch, n_combos))
 
 

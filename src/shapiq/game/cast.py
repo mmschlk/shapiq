@@ -17,7 +17,7 @@ from shapiq.value import Value
 from shapiq.value._dtype import _resolve_dtype, cast_value, is_numeric_dtype
 
 from .dense import DenseCoalitionGame
-from .finite import FinitePlayerGame, KnownAdditivity, _FiniteGame
+from .finite import FinitePlayerGame, _FiniteGame, _forwarding_preserves_int_range
 
 if TYPE_CHECKING:
     from jax.sharding import Sharding
@@ -142,11 +142,7 @@ class CastGame[P, V: Value, GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame
             return True
         if basis.requires_inexact or basis.weight_parameters or not self._preserves_additivity():
             return False
-        return not (
-            jnp.issubdtype(self.game.dtype, jnp.integer)
-            and self.target_dtype != self.game.dtype
-            and not isinstance(self.game, KnownAdditivity)
-        )
+        return _forwarding_preserves_int_range(self.game, self.target_dtype, basis)
 
     @coefficients_for(CoalitionBasis, encoding="both")
     def _eval_coalition(self, coalition: FiniteCoalition) -> Shaped[V, "..."]:

@@ -76,43 +76,22 @@ def _scale_by_pow2[V: JaxValue](
     max_step = min(int(finfo.maxexp) - 1, -int(finfo.minexp))
     one = jnp.ones((), dtype=scale_dtype)
 
-    if isinstance(values, jax.Array):
-        out: jax.Array = (
-            values
-            if jnp.issubdtype(values.dtype, jnp.floating)
-            or jnp.issubdtype(values.dtype, jnp.complexfloating)
-            else values.astype(scale_dtype)
-        )
-        if isinstance(exponent, int) and abs(exponent) <= max_step:
-            return cast("Shaped[V, '...']", out * jnp.ldexp(one, exponent))
-        rem = jnp.asarray(exponent, dtype=jnp.int32)
-        for _ in range(3):
-            step = jnp.clip(rem, -max_step, max_step)
-            out = jax.lax.optimization_barrier(out * jnp.ldexp(one, step))
-            rem = rem - step
-        return cast("Shaped[V, '...']", out)
+    out: Any = values
+    if isinstance(values, jax.Array) and not (
+        jnp.issubdtype(values.dtype, jnp.floating)
+        or jnp.issubdtype(values.dtype, jnp.complexfloating)
+    ):
+        out = values.astype(scale_dtype)
 
+    mul = (lambda a, b: a * b) if isinstance(out, jax.Array) else jf.jax_multiply
     if isinstance(exponent, int) and abs(exponent) <= max_step:
-        return cast("Shaped[V, '...']", jf.jax_multiply(values, jnp.ldexp(one, exponent)))
+        return cast("Shaped[V, '...']", mul(out, jnp.ldexp(one, exponent)))
     rem = jnp.asarray(exponent, dtype=jnp.int32)
-    res: Any = values
     for _ in range(3):
         step = jnp.clip(rem, -max_step, max_step)
-        res = jax.lax.optimization_barrier(jf.jax_multiply(res, jnp.ldexp(one, step)))
+        out = jax.lax.optimization_barrier(mul(out, jnp.ldexp(one, step)))
         rem = rem - step
-    return cast("Shaped[V, '...']", res)
-
-
-def _moebius_zero_like[P, V: JaxValue](
-    game: "FinitePlayerGame[P, V]",
-    shape: tuple[int, ...],
-) -> Shaped[V, "..."]:
-    """Return zero Möbius coefficients matching subset-inversion integer promotion."""
-    zero = game._zeros_like_value(shape)  # noqa: SLF001 - internal lazy zero hook
-    return cast(
-        "Shaped[V, '...']",
-        jf.jax_sum(jf.jax_multiply(jf.jax_expand_dims(zero, axis=0), jnp.int8(1)), axis=0),
-    )
+    return cast("Shaped[V, '...']", out)
 
 
 def _broadcast_basis_array(arr: jax.Array, target_batch: tuple[int, ...]) -> jax.Array:
@@ -359,7 +338,7 @@ def _coalition_to_moebius[P, V: JaxValue](
     max_order: int | None = None,
 ) -> Shaped[V, "..."]:
     """Compute Möbius coefficients by subset inversion, zeroing above known additivity."""
-    del src_basis, dst_basis
+    del src_basis
     n_players = game.n_players
     bound = game._known_additivity()  # noqa: SLF001 - internal static bound hook
     effective_bound = n_players if bound is None else min(bound, n_players)
@@ -368,14 +347,14 @@ def _coalition_to_moebius[P, V: JaxValue](
 
     if max_order is not None:
         if max_order > effective_bound:
-            return _moebius_zero_like(game, target_batch)
+            return dst_basis.zero_like(game, target_batch)
         cap = max_order
     elif not isinstance(sizes, Tracer):
         if sizes.size == 0:
-            return _moebius_zero_like(game, target_batch)
+            return dst_basis.zero_like(game, target_batch)
         max_valid = int(jnp.max(jnp.where(sizes <= effective_bound, sizes, -1)))
         if max_valid < 0:
-            return _moebius_zero_like(game, target_batch)
+            return dst_basis.zero_like(game, target_batch)
         cap = max_valid
     else:
         cap = effective_bound
