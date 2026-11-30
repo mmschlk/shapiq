@@ -4,7 +4,7 @@ import inspect
 import math
 import weakref
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from types import FunctionType
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -19,6 +19,7 @@ from shapiq.coalition import FiniteCoalition
 from shapiq.coalition.coalition import pack_bool_coalition, unpack_bool_coalition
 from shapiq.errors import BasisTransformUnavailableError
 from shapiq.value import Value
+from shapiq.value.value import JaxValue
 
 from .finite import FinitePlayerBasis
 
@@ -58,6 +59,7 @@ _SPARSE_TRANSFORMS: dict[
 _DENSE_TRANSFORMS: dict[
     tuple[type[FinitePlayerBasis], type[FinitePlayerBasis]], Callable[..., Any]
 ] = {}
+_DENSE_TRANSFORM_REQUIRED_FUNCTIONS: dict[Callable[..., Any], frozenset[Callable[..., Any]]] = {}
 
 
 def _validate_basis_class(basis_cls: object, name: str = "basis_cls") -> type[FinitePlayerBasis]:
@@ -330,13 +332,24 @@ def register_sparse_transform(
 def register_dense_transform(
     src_basis_cls: type[FinitePlayerBasis],
     dst_basis_cls: type[FinitePlayerBasis],
+    *,
+    required_functions: Collection[Callable[..., Any]] = (),
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-    """Register an ``O(n * 2**n)`` bulk dense table transform from ``src_basis_cls`` to ``dst_basis_cls``."""
+    """Register an ``O(n * 2**n)`` bulk dense table transform from ``src_basis_cls`` to ``dst_basis_cls``.
+
+    Args:
+        src_basis_cls: Source ``FinitePlayerBasis`` subclass.
+        dst_basis_cls: Target ``FinitePlayerBasis`` subclass.
+        required_functions: ``ndlike.jax_functions`` operations required on structured
+            ``JaxAxisProtected`` value types by this transform.
+    """
     src = _validate_basis_class(src_basis_cls, "src_basis_cls")
     dst = _validate_basis_class(dst_basis_cls, "dst_basis_cls")
+    required = frozenset(required_functions)
 
     def decorate[F: Callable[..., Any]](fn: F) -> F:
         _DENSE_TRANSFORMS[(src, dst)] = fn
+        _DENSE_TRANSFORM_REQUIRED_FUNCTIONS[fn] = required
         return fn
 
     return decorate
@@ -680,28 +693,48 @@ def has_dense_transform(
     return _find_transform_path((src_basis,), dst_basis, _DENSE_TRANSFORMS) is not None
 
 
-def resolve_dense_transform(
-    table: Float[jax.Array, "*batch n_coalitions"],
+def dense_transform_required_functions(
+    src_basis: FinitePlayerBasis,
+    dst_basis: FinitePlayerBasis,
+) -> frozenset[Callable[..., Any]]:
+    """Return the union of ``ndlike`` functions required along the shortest dense transform path."""
+    if src_basis.matches(dst_basis):
+        return frozenset()
+    found = _find_transform_path((src_basis,), dst_basis, _DENSE_TRANSFORMS)
+    if found is None:
+        return frozenset()
+    _, chain = found
+    reqs: set[Callable[..., Any]] = set()
+    for fn, _, _ in chain:
+        reqs.update(_DENSE_TRANSFORM_REQUIRED_FUNCTIONS.get(fn, ()))
+    return frozenset(reqs)
+
+
+def resolve_dense_transform[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     src_basis: FinitePlayerBasis,
     dst_basis: FinitePlayerBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the shortest registered dense ``O(n * 2**n)`` transform chain from ``src_basis`` to ``dst_basis``."""
     if src_basis.matches(dst_basis):
         target_batch = jnp.broadcast_shapes(table.shape[:-1], dst_basis.shape)
         target_dtype = dst_basis.resolved_dtype(table)
-        out = (
+        out: JaxValue = (
             table.astype(target_dtype)
             if target_dtype is not None and table.dtype != target_dtype
             else table
         )
-        return jnp.broadcast_to(out, (*target_batch, out.shape[-1]))
+        return cast(
+            "Float[V, '*batch n_coalitions']",
+            jf.jax_broadcast_to(out, (*target_batch, out.shape[-1])),
+        )
     found = _find_transform_path((src_basis,), dst_basis, _DENSE_TRANSFORMS)
     if found is None:
         msg = f"No dense transform path from {type(src_basis).__name__} to {type(dst_basis).__name__}."
         raise BasisTransformUnavailableError(msg)
     _, chain = found
-    out = table
+    out_val: JaxValue = table
     for fn, src_b, dst_b in chain:
-        out = fn(out, n_players, src_basis=src_b, dst_basis=dst_b)
-    return out
+        out_val = fn(out_val, n_players, src_basis=src_b, dst_basis=dst_b)
+    return cast("Float[V, '*batch n_coalitions']", out_val)

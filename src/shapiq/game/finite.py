@@ -10,6 +10,7 @@ from flextype import try_cast
 from jaxtyping import Bool, Shaped, TypeCheckError, UInt8
 from ndlike import jax_functions as jf
 from ndlike.jax_like import JaxLike, JaxLikeImplementation
+from ndlike.protected_axis.jax import JaxAxisProtected
 
 from shapiq.basis import COALITION, MOEBIUS, FinitePlayerBasis
 from shapiq.basis.registry import (
@@ -138,11 +139,25 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V], metaclass=_FiniteP
             table = dense_result.value.values
             if table.size == 0:
                 return 0
-            nonzero = jnp.any(table != 0, axis=tuple(range(table.ndim - 1)))
-            if not bool(jnp.any(nonzero)):
-                return 0
             orders = jnp.sum(subset_patterns(self.n_players), axis=-1)
-            return int(jnp.max(jnp.where(nonzero, orders, 0)))
+            if isinstance(table, jax.Array):
+                nonzero = jnp.any(table != 0, axis=tuple(range(table.ndim - 1)))
+                if not bool(jnp.any(nonzero)):
+                    return 0
+                return int(jnp.max(jnp.where(nonzero, orders, 0)))
+            if (
+                isinstance(table, JaxAxisProtected)
+                and jf.jax_not_equal in type(table).permitted_functions
+            ):
+                nonzero = jnp.any(jf.jax_not_equal(table, 0), axis=tuple(range(table.ndim - 1)))
+                if not bool(jnp.any(nonzero)):
+                    return 0
+                return int(jnp.max(jnp.where(nonzero, orders, 0)))
+            for order in range(self.n_players, 0, -1):
+                order_slice = table[..., jnp.flatnonzero(orders == order)]
+                if any(bool(jnp.any(leaf != 0)) for leaf in jax.tree.leaves(order_slice)):
+                    return order
+            return 0
 
         for order in range(self.n_players, 0, -1):
             coeffs = self.moebius_coefficients(order=order)

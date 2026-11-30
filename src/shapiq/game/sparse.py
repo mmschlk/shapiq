@@ -18,7 +18,6 @@ from flextype import (
 from jax.core import Tracer
 from jaxtyping import Bool, Float, Shaped
 from ndlike import jax_functions as jf
-from ndlike.jax_like import JaxLike
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
 from shapiq.basis import (
@@ -33,6 +32,7 @@ from shapiq.basis import (
     order_coefficients_for,
 )
 from shapiq.basis.registry import (
+    dense_transform_required_functions,
     has_dense_transform,
     lookup_sparse_transform,
     registered_sparse_singleton_targets,
@@ -110,10 +110,10 @@ def _validate_sparse_additivity(
 @dataclass(frozen=True, slots=True, weakref_slot=True)
 class SparseGame[
     P,
-    V: JaxLike[Any],
+    V: JaxValue = JaxValue,
     OwnerT: "SparseGame[Any, Any, Any]" = "SparseGame[P, V, Any]",
 ](
-    FinitePlayerGame[P, JaxValue],
+    FinitePlayerGame[P, V],
     JaxAxisProtected[OwnerT, Any, _FiniteGame[P]],
 ):
     """Abstract base for finite games stored as coefficients on listed interaction sets.
@@ -124,7 +124,7 @@ class SparseGame[
     batch or batched along axes that broadcast into the game batch without enlarging it.
     """
 
-    values: Float[JaxValue, "*batch n_interactions"]
+    values: Float[V, "*batch n_interactions"]
     # A required slot replaces the inherited abstract players property.
     players: Shaped[FinitePlayers[P], "#*batch"] = field()
     interactions: Bool[jax.Array, "#*batch n_interactions {players.n_players}"] = field()
@@ -237,17 +237,13 @@ class SparseGame[
         return value
 
     @override
-    def _zeros_like_value(self, shape: tuple[int, ...]) -> Shaped[JaxValue, "..."]:
+    def _zeros_like_value(self, shape: tuple[int, ...]) -> Shaped[V, "..."]:
         """Return zeros of the game's evaluated value type and dtype without evaluating coalitions."""
         target_dtype = self.dtype
         if isinstance(self.values, jax.Array):
-            return cast("Shaped[JaxValue, '...']", jnp.zeros(shape, dtype=target_dtype))
-        zero = jf.jax_zeros_like(self.values, shape=shape)
-        if zero.dtype != target_dtype:
-            return cast(
-                "Shaped[JaxValue, '...']", jf.jax_multiply(zero, jnp.ones((), dtype=target_dtype))
-            )
-        return cast("Shaped[JaxValue, '...']", zero)
+            return cast("Shaped[V, '...']", jnp.zeros(shape, dtype=target_dtype))
+        zero = jf.jax_zeros_like(self.values, shape=shape, dtype=target_dtype)
+        return cast("Shaped[V, '...']", zero)
 
     @coefficients_for(FinitePlayerBasis)
     def _sparse_coefficients(
@@ -275,7 +271,7 @@ class SparseGame[
 
 @typechecked
 @dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
-class SparseBasisGame[P, V: JaxLike[Any], B: FinitePlayerBasis = FinitePlayerBasis](
+class SparseBasisGame[P, V: JaxValue = JaxValue, B: FinitePlayerBasis = FinitePlayerBasis](
     SparseGame[P, V, "SparseBasisGame[P, V, B]"],
 ):
     """A concrete sparse finite game storing coefficients in an arbitrary ``FinitePlayerBasis``.
@@ -299,7 +295,7 @@ class SparseBasisGame[P, V: JaxLike[Any], B: FinitePlayerBasis = FinitePlayerBas
     @typechecked
     def __init__(
         self,
-        values: Float[JaxValue, "*batch n_interactions"],
+        values: Float[V, "*batch n_interactions"],
         players: Shaped[FinitePlayers[P], "#*batch"],
         interactions: Bool[jax.Array, "#*batch n_interactions {players.n_players}"],
         *,
@@ -373,20 +369,29 @@ class SparseBasisGame[P, V: JaxLike[Any], B: FinitePlayerBasis = FinitePlayerBas
         return replace(game, values=values, storage_basis=basis)
 
 
-def _register_sparse_basis_to_dense(dense_cls: type[DenseGame[Any, Any]]) -> None:
+def _register_sparse_basis_to_dense(dense_cls: type[DenseGame[Any, Any, Any]]) -> None:
     """Register an ``O(n * 2**n)`` scatter+transform cast from ``SparseBasisGame`` to ``dense_cls``."""
 
-    def _convert(game: SparseBasisGame[Any, Any, Any]) -> DenseGame[Any, Any]:
+    def _convert(game: SparseBasisGame[Any, Any, Any]) -> DenseGame[Any, Any, Any]:
         if not has_dense_transform(game.storage_basis, dense_cls.storage_basis):
             msg = (
                 f"No dense transform from {type(game.storage_basis).__name__} "
                 f"to {type(dense_cls.storage_basis).__name__}."
             )
             raise CastUnavailable(msg)
-        values = _require_dense_values(game.values, dense_cls.__name__)
+        reqs = set(dense_transform_required_functions(game.storage_basis, dense_cls.storage_basis))
+        needs_scatter = game.n_players > 0 and game.values.shape[-1] > 0 and 0 not in game.shape
+        if game.n_players == 0:
+            reqs.add(jf.jax_sum)
+        values = _require_dense_values(
+            game.values,
+            dense_cls.__name__,
+            require_scatter_add=needs_scatter,
+            required_functions=reqs,
+        )
         target_dtype = game.storage_basis.resolved_dtype(values)
         if target_dtype is not None and values.dtype != target_dtype:
-            values = values.astype(target_dtype)
+            values = cast_value(values, target_dtype, copy=False, device=None)
         table = _scatter_basis_coefficients(values, game.interactions, game.n_players)
         transformed = resolve_dense_transform(
             table, game.n_players, game.storage_basis, dense_cls.storage_basis
@@ -401,7 +406,7 @@ _on_dense_game_registered(_register_sparse_basis_to_dense)
 
 @typechecked
 @dataclass(frozen=True, slots=True, weakref_slot=True)
-class SparseCoalitionGame[P, V: JaxLike[Any]](
+class SparseCoalitionGame[P, V: JaxValue = JaxValue](
     SparseGame[P, V, "SparseCoalitionGame[P, V]"],
 ):
     """A batch of finite games stored as Coalition-basis values on listed subsets.
@@ -420,29 +425,35 @@ class SparseCoalitionGame[P, V: JaxLike[Any]](
         return MOEBIUS
 
     @override
-    def empty_value(self) -> Shaped[JaxValue, "..."]:
+    def empty_value(self) -> Shaped[V, "..."]:
         """Read the empty-coalition value directly from storage."""
         is_empty = ~jnp.any(self.interactions, axis=-1)
         is_empty_b = jnp.broadcast_to(is_empty, self.values.shape)
         zero = jf.jax_zeros_like(self.values, shape=())
         return cast(
-            "Shaped[JaxValue, '...']",
+            "Shaped[V, '...']",
             jf.jax_sum(jf.jax_where(is_empty_b, self.values, zero), axis=-1),
         )
 
     @castmethod(DenseCoalitionGame, cost=_SPARSE_DENSE_LAYOUT_COST)
-    def _as_dense_coalition(self) -> DenseCoalitionGame[P]:
+    def _as_dense_coalition(self) -> DenseCoalitionGame[P, V]:
         """Scatter stored coalition values into a ``DenseCoalitionGame``."""
-        values = _require_dense_values(self.values, "DenseCoalitionGame")
+        needs_scatter = self.n_players > 0 and self.values.shape[-1] > 0 and 0 not in self.shape
+        values = _require_dense_values(
+            self.values,
+            "DenseCoalitionGame",
+            require_scatter_add=needs_scatter,
+            required_functions=(jf.jax_sum,) if self.n_players == 0 else (),
+        )
         table = _scatter_basis_coefficients(values, self.interactions, self.n_players)
-        return DenseCoalitionGame(table, self.players)
+        return cast("DenseCoalitionGame[P, V]", DenseCoalitionGame(table, self.players))
 
 
 @typechecked
 @dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
-class SparseMoebiusGame[P, V: JaxLike[Any]](
+class SparseMoebiusGame[P, V: JaxValue = JaxValue](
     SparseGame[P, V, "SparseMoebiusGame[P, V]"],
-    KnownAdditivity[P, JaxValue],
+    KnownAdditivity[P, V],
 ):
     """A batch of finite games stored as Möbius coefficients on explicitly listed sets.
 
@@ -457,7 +468,7 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
     @typechecked
     def __init__(
         self,
-        values: Float[JaxValue, "*batch n_interactions"],
+        values: Float[V, "*batch n_interactions"],
         players: Shaped[FinitePlayers[P], "#*batch"],
         interactions: Bool[jax.Array, "#*batch n_interactions {players.n_players}"],
         additivity: int | None = None,
@@ -478,23 +489,23 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
         return self._additivity
 
     @override
-    def empty_value(self) -> Shaped[JaxValue, "..."]:
+    def empty_value(self) -> Shaped[V, "..."]:
         """Read the empty-coalition Möbius coefficient directly from storage."""
         is_empty = ~jnp.any(self.interactions, axis=-1)
         is_empty_b = jnp.broadcast_to(is_empty, self.values.shape)
         zero = jf.jax_zeros_like(self.values, shape=())
         return cast(
-            "Shaped[JaxValue, '...']",
+            "Shaped[V, '...']",
             jf.jax_sum(jf.jax_where(is_empty_b, self.values, zero), axis=-1),
         )
 
     @override
-    def contributions(self) -> Shaped[JaxValue, "..."]:
+    def contributions(self) -> Shaped[V, "..."]:
         """Read singleton Möbius coefficients in canonical player order directly from storage."""
         if self.n_players == 0 or self._additivity == 0:
             return self._zeros_like_value((*self.shape, self.n_players))
         return cast(
-            "Shaped[JaxValue, '...']",
+            "Shaped[V, '...']",
             _moebius_contributions(self.values, self.interactions, self.n_players),
         )
 
@@ -502,33 +513,58 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
     def _moebius_by_order(self, order: int) -> Any:  # noqa: ANN401 - returns Value or NotImplemented
         """Use direct storage paths for Möbius order-0 and order-1 queries."""
         if order == 0:
-            return cast("Shaped[JaxValue, '...']", jf.jax_expand_dims(self.empty_value(), -1))
+            return cast("Shaped[V, '...']", jf.jax_expand_dims(self.empty_value(), -1))
         if order == 1:
             return self.contributions()
         return NotImplemented
 
     @castmethod(DenseMoebiusGame, cost=_SPARSE_DENSE_LAYOUT_COST)
-    def _as_dense_moebius(self) -> DenseMoebiusGame[P]:
+    def _as_dense_moebius(self) -> DenseMoebiusGame[P, V]:
         """Scatter stored Möbius coefficients into a ``DenseMoebiusGame``."""
-        values = _require_dense_values(self.values, "DenseMoebiusGame")
+        needs_scatter = self.n_players > 0 and self.values.shape[-1] > 0 and 0 not in self.shape
+        values = _require_dense_values(
+            self.values,
+            "DenseMoebiusGame",
+            require_scatter_add=needs_scatter,
+            required_functions=(jf.jax_sum,) if self.n_players == 0 else (),
+        )
         table = _scatter_basis_coefficients(values, self.interactions, self.n_players)
-        return DenseMoebiusGame(table, self.players)
+        return cast("DenseMoebiusGame[P, V]", DenseMoebiusGame(table, self.players))
 
     @castmethod(DenseCoalitionGame, cost=_SPARSE_DENSE_LAYOUT_COST)
-    def _as_dense_coalition_additive(self) -> DenseCoalitionGame[P]:
+    def _as_dense_coalition_additive(self) -> DenseCoalitionGame[P, V]:
         """Materialize a 0- or 1-additive ``SparseMoebiusGame`` in ``O(2**n_players)``."""
         if self._additivity > 1:
             msg = "O(2**n) additive shortcut requires additivity <= 1."
             raise CastUnavailable(msg)
-        values = _require_dense_values(self.values, "DenseCoalitionGame")
         n_players = self.n_players
+        n_interactions = self.values.shape[-1]
+        active = n_interactions > 0 and 0 not in self.shape
+        reqs: list[Callable[..., Any]] = []
+        if active:
+            reqs.append(jf.jax_where)
+            if n_players > 0 and self._additivity > 0:
+                reqs.append(jf.jax_add)
+        values = _require_dense_values(
+            self.values,
+            "DenseCoalitionGame",
+            require_scatter_add=active,
+            required_functions=reqs,
+        )
         index_dtype = _check_dense_n_players(n_players)
         n_coalitions = 1 << n_players
-        n_interactions = values.shape[-1]
-        if n_interactions == 0 or 0 in self.shape:
-            return DenseCoalitionGame(
-                jnp.zeros((*self.shape, n_coalitions), dtype=values.dtype), self.players
+        target_dtype = values.dtype
+        if not active:
+            return cast(
+                "DenseCoalitionGame[P, V]",
+                DenseCoalitionGame(
+                    jf.jax_zeros_like(
+                        values, shape=(*self.shape, n_coalitions), dtype=target_dtype
+                    ),
+                    self.players,
+                ),
             )
+        zero = jf.jax_zeros_like(values, shape=(), dtype=target_dtype)
         if n_players == 0 or self._additivity == 0:
             indices = jnp.zeros(self.interactions.shape[:-1], dtype=index_dtype)
             valid = (
@@ -536,9 +572,7 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
                 if n_players > 0
                 else jnp.ones(self.interactions.shape[:-1], dtype=bool)
             )
-            scatter_values = jnp.where(
-                jnp.broadcast_to(valid, values.shape), values, jnp.zeros((), dtype=values.dtype)
-            )
+            scatter_values = jf.jax_where(jnp.broadcast_to(valid, values.shape), values, zero)
             n_slots = 1
         else:
             sizes = jnp.sum(self.interactions, axis=-1)
@@ -546,12 +580,10 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
             valid = sizes <= 1
             player_idx = jnp.argmax(self.interactions, axis=-1).astype(index_dtype)
             indices = jnp.where(is_empty, jnp.asarray(0, dtype=index_dtype), player_idx + 1)
-            scatter_values = jnp.where(
-                jnp.broadcast_to(valid, values.shape), values, jnp.zeros((), dtype=values.dtype)
-            )
+            scatter_values = jf.jax_where(jnp.broadcast_to(valid, values.shape), values, zero)
             n_slots = n_players + 1
         if math.prod(self.interactions.shape[:-2]) == 1:
-            slots = jnp.zeros((*self.shape, n_slots), dtype=values.dtype)
+            slots = jf.jax_zeros_like(values, shape=(*self.shape, n_slots), dtype=target_dtype)
             slots = slots.at[..., indices.reshape(n_interactions)].add(scatter_values)
         else:
             batch_size = math.prod(self.shape)
@@ -559,28 +591,32 @@ class SparseMoebiusGame[P, V: JaxLike[Any]](
             indices_flat = jnp.broadcast_to(indices, (*self.shape, n_interactions)).reshape(
                 batch_size, n_interactions
             )
-            values_flat = scatter_values.reshape(batch_size, n_interactions)
-            slots_flat = jnp.zeros((batch_size, n_slots), dtype=values.dtype)
-            slots = (
-                slots_flat.at[batch_idx, indices_flat]
-                .add(values_flat)
-                .reshape(*self.shape, n_slots)
+            values_flat = jf.jax_reshape(scatter_values, (batch_size, n_interactions))
+            slots_flat = jf.jax_zeros_like(values, shape=(batch_size, n_slots), dtype=target_dtype)
+            slots = jf.jax_reshape(
+                slots_flat.at[batch_idx, indices_flat].add(values_flat),
+                (*self.shape, n_slots),
             )
         empty = slots[..., 0]
         if n_players == 0 or self._additivity == 0:
-            return DenseCoalitionGame(
-                jnp.broadcast_to(empty[..., None], (*self.shape, n_coalitions)),
-                self.players,
+            return cast(
+                "DenseCoalitionGame[P, V]",
+                DenseCoalitionGame(
+                    jf.jax_broadcast_to(
+                        jf.jax_expand_dims(empty, axis=-1), (*self.shape, n_coalitions)
+                    ),
+                    self.players,
+                ),
             )
         table = _additive_to_coalition_values(empty, slots[..., 1:], n_players)
-        return DenseCoalitionGame(table, self.players)
+        return cast("DenseCoalitionGame[P, V]", DenseCoalitionGame(table, self.players))
 
 
 @typechecked
 @dataclass(init=False, frozen=True, slots=True, weakref_slot=True)
-class SparseFourierGame[P, V: JaxLike[Any]](
+class SparseFourierGame[P, V: JaxValue = JaxValue](
     SparseGame[P, V, "SparseFourierGame[P, V]"],
-    KnownAdditivity[P, JaxValue],
+    KnownAdditivity[P, V],
 ):
     """A batch of finite games stored as Fourier coefficients on explicitly listed sets.
 
@@ -595,7 +631,7 @@ class SparseFourierGame[P, V: JaxLike[Any]](
     @typechecked
     def __init__(
         self,
-        values: Float[JaxValue, "*batch n_interactions"],
+        values: Float[V, "*batch n_interactions"],
         players: Shaped[FinitePlayers[P], "#*batch"],
         interactions: Bool[jax.Array, "#*batch n_interactions {players.n_players}"],
         additivity: int | None = None,
@@ -616,35 +652,58 @@ class SparseFourierGame[P, V: JaxLike[Any]](
         return self._additivity
 
     @override
-    def empty_value(self) -> Shaped[JaxValue, "..."]:
+    def empty_value(self) -> Shaped[V, "..."]:
         """Sum stored Fourier coefficients directly."""
-        return cast("Shaped[JaxValue, '...']", jf.jax_sum(self.values, axis=-1))
+        return cast("Shaped[V, '...']", jf.jax_sum(self.values, axis=-1))
 
     @castmethod(DenseFourierGame, cost=_SPARSE_DENSE_LAYOUT_COST)
-    def _as_dense_fourier(self) -> DenseFourierGame[P]:
+    def _as_dense_fourier(self) -> DenseFourierGame[P, V]:
         """Scatter stored Fourier coefficients into a ``DenseFourierGame``."""
-        values = _require_dense_values(self.values, "DenseFourierGame")
+        needs_scatter = self.n_players > 0 and self.values.shape[-1] > 0 and 0 not in self.shape
+        values = _require_dense_values(
+            self.values,
+            "DenseFourierGame",
+            require_scatter_add=needs_scatter,
+            required_functions=(jf.jax_sum,) if self.n_players == 0 else (),
+        )
         table = _scatter_basis_coefficients(values, self.interactions, self.n_players)
-        return DenseFourierGame(table, self.players)
+        return cast("DenseFourierGame[P, V]", DenseFourierGame(table, self.players))
 
     @castmethod(DenseCoalitionGame, cost=_SPARSE_DENSE_LAYOUT_COST)
-    def _as_dense_coalition_constant(self) -> DenseCoalitionGame[P]:
+    def _as_dense_coalition_constant(self) -> DenseCoalitionGame[P, V]:
         """Materialize a 0-additive ``SparseFourierGame`` by broadcasting its empty sum."""
         if self._additivity > 0:
             msg = "Constant shortcut requires additivity == 0."
             raise CastUnavailable(msg)
-        values = _require_dense_values(self.values, "DenseCoalitionGame")
+        active = self.values.shape[-1] > 0 and 0 not in self.shape
+        values = _require_dense_values(
+            self.values,
+            "DenseCoalitionGame",
+            required_functions=(jf.jax_sum,) if active else (),
+        )
         n_players = self.n_players
         _check_dense_n_players(n_players)
         n_coalitions = 1 << n_players
-        if values.shape[-1] == 0 or 0 in self.shape:
-            return DenseCoalitionGame(
-                jnp.zeros((*self.shape, n_coalitions), dtype=values.dtype), self.players
+        target_dtype = values.dtype
+        if not active:
+            return cast(
+                "DenseCoalitionGame[P, V]",
+                DenseCoalitionGame(
+                    jf.jax_zeros_like(
+                        values, shape=(*self.shape, n_coalitions), dtype=target_dtype
+                    ),
+                    self.players,
+                ),
             )
-        empty = jnp.sum(values, axis=-1, dtype=values.dtype)
-        return DenseCoalitionGame(
-            jnp.broadcast_to(empty[..., None], (*self.shape, n_coalitions)),
-            self.players,
+        empty = jf.jax_sum(values, axis=-1, dtype=target_dtype)
+        return cast(
+            "DenseCoalitionGame[P, V]",
+            DenseCoalitionGame(
+                jf.jax_broadcast_to(
+                    jf.jax_expand_dims(empty, axis=-1), (*self.shape, n_coalitions)
+                ),
+                self.players,
+            ),
         )
 
 
@@ -652,7 +711,9 @@ class SparseFourierGame[P, V: JaxLike[Any]](
 
 
 @caster(cost=_SPARSE_DENSE_LAYOUT_COST)
-def _dense_coalition_to_sparse[P](game: DenseCoalitionGame[P]) -> SparseCoalitionGame[P, jax.Array]:
+def _dense_coalition_to_sparse[P, V: JaxValue](
+    game: DenseCoalitionGame[P, V],
+) -> SparseCoalitionGame[P, V]:
     """Convert ``DenseCoalitionGame`` to ``SparseCoalitionGame`` over all subsets."""
     return SparseCoalitionGame(
         values=game.values,
@@ -662,7 +723,9 @@ def _dense_coalition_to_sparse[P](game: DenseCoalitionGame[P]) -> SparseCoalitio
 
 
 @caster(cost=_SPARSE_DENSE_LAYOUT_COST)
-def _dense_moebius_to_sparse[P](game: DenseMoebiusGame[P]) -> SparseMoebiusGame[P, jax.Array]:
+def _dense_moebius_to_sparse[P, V: JaxValue](
+    game: DenseMoebiusGame[P, V],
+) -> SparseMoebiusGame[P, V]:
     """Convert ``DenseMoebiusGame`` to ``SparseMoebiusGame`` over all subsets."""
     return SparseMoebiusGame(
         values=game.values,
@@ -673,7 +736,9 @@ def _dense_moebius_to_sparse[P](game: DenseMoebiusGame[P]) -> SparseMoebiusGame[
 
 
 @caster(cost=_SPARSE_DENSE_LAYOUT_COST)
-def _dense_fourier_to_sparse[P](game: DenseFourierGame[P]) -> SparseFourierGame[P, jax.Array]:
+def _dense_fourier_to_sparse[P, V: JaxValue](
+    game: DenseFourierGame[P, V],
+) -> SparseFourierGame[P, V]:
     """Convert ``DenseFourierGame`` to ``SparseFourierGame`` over all subsets."""
     return SparseFourierGame(
         values=game.values,

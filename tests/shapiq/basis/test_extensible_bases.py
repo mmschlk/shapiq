@@ -191,7 +191,7 @@ def test_weighted_banzhaf_p_to_q_query_and_gradient():
     # Same on a DenseGame storing WeightedBanzhafBasis(0.25):
     @register_dense_game
     @dataclass(slots=True, frozen=True, weakref_slot=True)
-    class _DenseWB025(DenseGame[int, "_DenseWB025"]):
+    class _DenseWB025(DenseGame[int, jax.Array, "_DenseWB025"]):
         storage_basis: ClassVar[FinitePlayerBasis] = WeightedBanzhafBasis(0.25)
 
     dense_wb = _DenseWB025(jnp.array([0.0, 1.0]), players)

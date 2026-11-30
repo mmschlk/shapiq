@@ -1,5 +1,8 @@
 """Tests for fast basis/layout casters across all Dense and Sparse materialized games."""
 
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -8,6 +11,8 @@ from flextype import (
     cast as flex_cast,
     try_cast,
 )
+from ndlike import jax_functions as jf
+from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
 from shapiq.game import (
     FOURIER,
@@ -341,20 +346,79 @@ def test_basis_to_dense_works_under_jax_jit():
         assert jnp.allclose(jitted.values, _eval_reference_table(game), atol=1e-5)
 
 
-def test_basis_to_dense_cast_unavailable_for_vector_and_non_floating_values():
+def test_basis_to_dense_supports_vector_and_rejects_non_floating_or_unsupported_values():
     players = FinitePlayers(2)
     inter = jnp.array([[0, 0], [1, 0]], dtype=bool)
 
     vec = VectorValue(jnp.array([[1.0, 2.0], [3.0, 4.0]], dtype=jnp.float32))
+    all_sets = subset_patterns(2)
     for vec_game in (
         SparseMoebiusGame(values=vec, interactions=inter, players=players, additivity=1),
         SparseMoebiusGame(values=vec, interactions=inter, players=players, additivity=2),
         SparseFourierGame(values=vec, interactions=inter, players=players, additivity=1),
         SparseCoalitionGame(values=vec, interactions=inter, players=players),
     ):
-        assert try_cast(vec_game, DenseCoalitionGame, max_cost=10.0) is None
-        with pytest.raises(CastUnavailable):
-            DenseCoalitionGame.from_game(vec_game)
+        dense = DenseCoalitionGame.from_game(vec_game)
+        assert isinstance(dense, DenseCoalitionGame)
+        assert isinstance(dense.values, VectorValue)
+        assert jnp.allclose(dense(all_sets).values, vec_game(all_sets).values, atol=1e-5)
+
+    # Custom floating JaxAxisProtected without scatter-add ("add") declines sparse->dense fast casts.
+    @dataclass(frozen=True, slots=True, weakref_slot=True)
+    class _NoScatterAddVec(JaxAxisProtected["_NoScatterAddVec"]):
+        values: jax.Array
+        protected_axes: ClassVar[dict[str, int]] = {"values": 1}
+        permitted_at_methods: ClassVar[set[JaxAtMethod]] = {"set"}
+        permitted_functions: ClassVar[set[Any]] = {
+            jf.jax_add,
+            jf.jax_multiply,
+            jf.jax_sum,
+            jf.jax_where,
+            jf.jax_zeros_like,
+        }
+
+    no_scatter = _NoScatterAddVec(jnp.array([[1.0, 2.0], [3.0, 4.0]], dtype=jnp.float32))
+    no_scatter_sparse = SparseMoebiusGame(
+        values=no_scatter, interactions=inter, players=players, additivity=2
+    )
+    assert try_cast(no_scatter_sparse, DenseMoebiusGame, max_cost=5.0) is None
+    assert try_cast(no_scatter_sparse, DenseCoalitionGame, max_cost=5.0) is None
+    # Dense->Dense Kronecker transform checks per-transform requirements:
+    # Coalition->Moebius needs jax_subtract (declines), while Moebius->Coalition only needs jax_add (succeeds).
+    no_sub_dense = DenseCoalitionGame(
+        _NoScatterAddVec(jnp.ones((4, 2), dtype=jnp.float32)), players
+    )
+    assert try_cast(no_sub_dense, DenseMoebiusGame, max_cost=3.0) is None
+    add_only_moebius = DenseMoebiusGame(
+        _NoScatterAddVec(jnp.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]])), players
+    )
+    add_only_coal = flex_cast(add_only_moebius, DenseCoalitionGame)
+    assert isinstance(add_only_coal, DenseCoalitionGame)
+    assert isinstance(add_only_coal.values, _NoScatterAddVec)
+    assert jnp.allclose(add_only_coal.values.values[-1], jnp.array([16.0, 20.0]))
+
+    # Structured value with scatter-add + jax_add (no jax_where, no jax_subtract):
+    # 1-additive shortcut declines cleanly (needs jax_where), routing via DenseMoebiusGame -> DenseCoalitionGame.
+    @dataclass(frozen=True, slots=True, weakref_slot=True)
+    class _AddOnlyNoWhereVec(JaxAxisProtected["_AddOnlyNoWhereVec"]):
+        values: jax.Array
+        protected_axes: ClassVar[dict[str, int]] = {"values": 1}
+        permitted_at_methods: ClassVar[set[JaxAtMethod]] = {"set", "add"}
+        permitted_functions: ClassVar[set[Any]] = {
+            jf.jax_add,
+            jf.jax_multiply,
+            jf.jax_sum,
+        }
+
+    no_where_vals = _AddOnlyNoWhereVec(jnp.array([[1.0, 2.0], [3.0, 4.0]], dtype=jnp.float32))
+    no_where_add1 = SparseMoebiusGame(
+        values=no_where_vals, interactions=inter, players=players, additivity=1
+    )
+    assert try_cast(no_where_add1, DenseCoalitionGame, max_cost=2.0) is None
+    routed_dense = DenseCoalitionGame.from_game(no_where_add1)
+    assert isinstance(routed_dense, DenseCoalitionGame)
+    assert isinstance(routed_dense.values, _AddOnlyNoWhereVec)
+    assert jnp.allclose(routed_dense(all_sets).values, no_where_add1(all_sets).values, atol=1e-5)
 
     for base_game in (
         SparseMoebiusGame(

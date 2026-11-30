@@ -35,6 +35,7 @@ from shapiq.value._dtype import (
     validate_numeric_value,
 )
 
+from ._transforms import _require_dense_values
 from .arithmetic import _ensure_shape
 from .base import Game
 from .dense import DenseCoalitionGame
@@ -367,7 +368,7 @@ class ReductionGame[
         return {}
 
     @castmethod(DenseCoalitionGame, cost=1.0)
-    def _as_dense_coalition(self) -> DenseCoalitionGame[P]:
+    def _as_dense_coalition(self) -> DenseCoalitionGame[P, V]:
         """Materialize directly on raw tables when the child supports fast dense casting."""
         if isinstance(self.game, DenseCoalitionGame):
             table = self.game
@@ -378,16 +379,13 @@ class ReductionGame[
                 raise CastUnavailable(msg)
             table = result.value
         # Keep the 2**n table axis at axis 0 so axis -1 remains the protected reduction axis.
-        moved = jnp.moveaxis(table.values, -1, 0)
-        computed = self._reduce(moved)
-        if not isinstance(computed, jax.Array) or not jnp.issubdtype(computed.dtype, jnp.floating):
-            msg = "DenseCoalitionGame requires floating jax.Array values."
-            raise CastUnavailable(msg)
-        values = jnp.moveaxis(computed, 0, -1)
+        moved = jf.jax_moveaxis(table.values, -1, 0)
+        computed = _require_dense_values(self._reduce(moved), "DenseCoalitionGame")
+        values = jf.jax_moveaxis(computed, 0, -1)
         expected_shape = (*self.shape, 2**self.n_players)
         if values.shape != expected_shape:
-            values = jnp.broadcast_to(values, expected_shape)
-        return DenseCoalitionGame(values, self.players)
+            values = jf.jax_broadcast_to(values, expected_shape)
+        return cast("DenseCoalitionGame[P, V]", DenseCoalitionGame(values, self.players))
 
 
 @typechecked

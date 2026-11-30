@@ -28,6 +28,7 @@ from shapiq.index import BanzhafIndex, ExactComputer, ShapleyValueIndex
 from shapiq.players import FinitePlayers
 from shapiq.sampling._base import SizeWithReplacement
 from shapiq.sampling._state import DenseSample, Sample
+from shapiq.value import VectorValue
 from shapiq.value.value import JaxValue
 
 if TYPE_CHECKING:
@@ -42,11 +43,13 @@ def batch_results(
     dense_coalition: DenseCoalitionGame[str],
     dense_moebius: DenseMoebiusGame[str],
     dense_fourier: DenseFourierGame[str],
+    dense_vector: DenseCoalitionGame[str, VectorValue],
     exact: ExactComputer,
     derivative: DiscreteDerivative[str, jax.Array],
     sparse_coalition: SparseCoalitionGame[str, jax.Array],
     sparse_fourier: SparseFourierGame[str, jax.Array],
     sparse_moebius: SparseMoebiusGame[str, jax.Array],
+    sparse_vector: SparseMoebiusGame[str, VectorValue],
     affine: AffineGame[str, jax.Array],
     product: ProductGame[str, jax.Array],
     mapped: MappedGame[str, jax.Array],
@@ -63,11 +66,13 @@ def batch_results(
     assert_type(dense_coalition[0].reshape(-1), DenseCoalitionGame[str])
     assert_type(dense_moebius[0].reshape(-1), DenseMoebiusGame[str])
     assert_type(dense_fourier[0].reshape(-1), DenseFourierGame[str])
+    assert_type(dense_vector[0].reshape(-1), DenseCoalitionGame[str, VectorValue])
     assert_type(exact[0], ExactComputer)
     assert_type(derivative[0], DiscreteDerivative[str, jax.Array])
     assert_type(sparse_coalition[0], SparseCoalitionGame[str, jax.Array])
     assert_type(sparse_fourier[0], SparseFourierGame[str, jax.Array])
     assert_type(sparse_moebius[0].reshape(-1), SparseMoebiusGame[str, jax.Array])
+    assert_type(sparse_vector[0].reshape(-1), SparseMoebiusGame[str, VectorValue])
     assert_type(affine[0].reshape(-1), AffineGame[str, jax.Array])
     assert_type(product[0].reshape(-1), ProductGame[str, jax.Array])
     assert_type(mapped[0].reshape(-1), MappedGame[str, jax.Array])
@@ -221,8 +226,11 @@ def arithmetic_operand_types(
 
 def reduction_results(
     *,
-    table: DenseCoalitionGame[str],
+    table: DenseCoalitionGame[str, jax.Array],
+    vec_table: DenseCoalitionGame[str, VectorValue],
     moebius: SparseMoebiusGame[str, jax.Array],
+    vec_moebius: SparseMoebiusGame[str, VectorValue],
+    generic_moebius: SparseMoebiusGame[str],
     affine: AffineGame[str, jax.Array],
     weight: jax.Array,
 ) -> None:
@@ -234,12 +242,22 @@ def reduction_results(
     assert_type(sum_table.full_value(), jax.Array)
     assert_type(sum_table.contributions(), jax.Array)
 
+    sum_vec_table = vec_table.sum()
+    assert_type(sum_vec_table, SumReductionGame[str, VectorValue])
+    assert_type(sum_vec_table.eval(vec_table.players.empty_coalition()), VectorValue)
+
     sum_affine = affine.sum(axis=0, keepdims=True)
     assert_type(sum_affine, SumReductionGame[str, jax.Array])
     assert_type(sum_affine.eval(table.players.empty_coalition()), jax.Array)
 
     sum_moebius = moebius.sum()
-    assert_type(sum_moebius, SumReductionGame[str, JaxValue])
+    assert_type(sum_moebius, SumReductionGame[str, jax.Array])
+
+    sum_vec_moebius = vec_moebius.sum()
+    assert_type(sum_vec_moebius, SumReductionGame[str, VectorValue])
+
+    sum_generic_moebius = generic_moebius.sum()
+    assert_type(sum_generic_moebius, SumReductionGame[str, JaxValue])
 
     @dataclass(frozen=True)
     class StructuredVal(JaxAxisProtected["StructuredVal"]):
@@ -310,5 +328,5 @@ def reduction_results(
     _bad_game_type: type[Game[Any, np.ndarray[Any, Any]]]  # ty: ignore[invalid-type-arguments]
     SumReductionGame(weight)  # ty: ignore[no-matching-overload]
     SumReductionGame[int, jax.Array](table)  # ty: ignore[no-matching-overload]
-    SumReductionGame[str, jax.Array](moebius)  # ty: ignore[no-matching-overload]
-    SumReductionGame[str, jax.Array, DenseCoalitionGame[str]](table)  # ty: ignore[no-matching-overload]
+    SumReductionGame[str, jax.Array](generic_moebius)  # ty: ignore[no-matching-overload]
+    SumReductionGame[str, jax.Array, DenseCoalitionGame[str, jax.Array]](table)  # ty: ignore[no-matching-overload]

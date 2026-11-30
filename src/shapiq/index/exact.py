@@ -6,6 +6,7 @@ from typing import Any, ClassVar, Self
 import jax
 import jax.numpy as jnp
 from jaxtyping import Bool, Float, Shaped
+from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAxisProtected
 
 from shapiq.game import DenseCoalitionGame, FinitePlayerGame, Game, subset_patterns
@@ -45,7 +46,10 @@ class ExactComputer(JaxAxisProtected["ExactComputer"]):
         weights = discrete_derivative_coefficients(index, subset_patterns(n_players), interactions)
         values = self.table.values
         dtype = resolve_weight_dtype(values, *weight_parameters(index))
-        values = jnp.sum(weights.astype(dtype) * values[..., None, :], axis=-1)
+        values = jf.jax_sum(
+            jf.jax_multiply(weights.astype(dtype), jf.jax_expand_dims(values, axis=-2)),
+            axis=-1,
+        )
         return index.build(values, interactions, self.table.players)
 
 

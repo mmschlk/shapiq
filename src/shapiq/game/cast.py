@@ -1,7 +1,7 @@
 """Lazy dtype and device conversion for evaluated coalition values."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 import jax
 import jax.numpy as jnp
@@ -172,11 +172,14 @@ class CastGame[P, V: Value, GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame
         return self._cast_value(self.game.coefficients(order=order, basis=basis))
 
     @castmethod(DenseCoalitionGame, cost=1.0)
-    def _as_dense_coalition(self) -> DenseCoalitionGame[P]:
+    def _as_dense_coalition(self) -> DenseCoalitionGame[P, V]:
         """Cast the child's dense coalition table directly when it has a fast materialization."""
         if self.target_dtype is None or jnp.issubdtype(self.target_dtype, jnp.floating):
             result = try_cast(self.game, DenseCoalitionGame, max_cost=1.0)
             if result is not None:
-                return result.value.astype(self.target_dtype, device=self.device)
+                return cast(
+                    "DenseCoalitionGame[P, V]",
+                    result.value.astype(self.target_dtype, device=self.device),
+                )
         msg = "CastGame has no fast floating DenseCoalitionGame representation."
         raise CastUnavailable(msg)

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, ClassVar, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import jax
 import jax.numpy as jnp
@@ -15,6 +15,7 @@ from flextype import (
 )
 from jax.core import Tracer
 from jaxtyping import Bool, Float, Shaped, TypeCheckError, UInt8
+from ndlike import jax_functions as jf
 from ndlike.protected_axis.jax import JaxAtMethod, JaxAxisProtected
 
 from shapiq.basis import (
@@ -27,12 +28,18 @@ from shapiq.basis import (
     order_coefficients_for,
     register_coefficients,
 )
-from shapiq.basis.registry import has_dense_transform, resolve_dense_transform
+from shapiq.basis.registry import (
+    dense_transform_required_functions,
+    has_dense_transform,
+    resolve_dense_transform,
+)
 from shapiq.coalition.coalition import pack_bool_coalition, subset_patterns
 from shapiq.players import FinitePlayers
 from shapiq.typing import typechecked
-from shapiq.value._dtype import cast_value, resolve_weight_dtype
+from shapiq.value._dtype import cast_value, require_value_spec, resolve_weight_dtype
+from shapiq.value.value import JaxValue
 
+from ._transforms import _require_dense_values, _supports_dense_functions
 from .finite import FinitePlayerGame, _FiniteGame
 
 if TYPE_CHECKING:
@@ -43,11 +50,11 @@ if TYPE_CHECKING:
 _DENSE_TRANSFORM_COST = 3.0
 _DENSE_FALLBACK_COST = 1000.0
 
-_DENSE_GAME_CLASSES: list[type["DenseGame[Any, Any]"]] = []
-_DENSE_REGISTRATION_HOOKS: list[Callable[[type["DenseGame[Any, Any]"]], None]] = []
+_DENSE_GAME_CLASSES: list[type["DenseGame[Any, Any, Any]"]] = []
+_DENSE_REGISTRATION_HOOKS: list[Callable[[type["DenseGame[Any, Any, Any]"]], None]] = []
 
 
-def _on_dense_game_registered(hook: Callable[[type["DenseGame[Any, Any]"]], None]) -> None:
+def _on_dense_game_registered(hook: Callable[[type["DenseGame[Any, Any, Any]"]], None]) -> None:
     """Register a callback invoked for every current and future ``@register_dense_game`` class."""
     _DENSE_REGISTRATION_HOOKS.append(hook)
     for dense_cls in _DENSE_GAME_CLASSES:
@@ -58,9 +65,10 @@ def _on_dense_game_registered(hook: Callable[[type["DenseGame[Any, Any]"]], None
 @dataclass(slots=True, frozen=True, weakref_slot=True)
 class DenseGame[
     P,
-    OwnerT: "DenseGame[Any, Any]" = "DenseGame[P, Any]",
+    V: JaxValue = JaxValue,
+    OwnerT: "DenseGame[Any, Any, Any]" = "DenseGame[P, V, Any]",
 ](
-    FinitePlayerGame[P, Float[jax.Array, "..."]],
+    FinitePlayerGame[P, V],
     JaxAxisProtected[OwnerT, Any, _FiniteGame[P]],
 ):
     """Abstract base for finite games stored as dense ``(*batch, 2**n_players)`` tables.
@@ -69,12 +77,14 @@ class DenseGame[
     membership bits form the little-endian binary representation of ``i``. Bit ``j``
     refers to local position ``j`` in the sorted player set, not its latent ID.
 
-    Concrete subclasses declare ``storage_basis: ClassVar[FinitePlayerBasis]`` and
-    decorate the final dataclass with ``@register_dense_game``.
+    Concrete subclasses parameterize ``DenseGame[P, V, OwnerT]`` (for example,
+    ``class MyDenseGame[P, V: JaxValue = JaxValue](DenseGame[P, V, "MyDenseGame[P, V]"])``),
+    declare ``storage_basis: ClassVar[FinitePlayerBasis]``, and decorate the final
+    dataclass with ``@register_dense_game``.
     """
 
     storage_basis: ClassVar[FinitePlayerBasis]
-    values: Float[jax.Array, "*batch 2**{players.n_players}"]
+    values: Float[V, "*batch 2**{players.n_players}"]
     # A required slot replaces the inherited abstract players property.
     players: Shaped[FinitePlayers[P], "#*batch"] = field()
     protected_axes: ClassVar[dict[str, int]] = {"values": 1, "players": 0}
@@ -112,18 +122,22 @@ class DenseGame[
     @override
     def _value_spec(self) -> jax.ShapeDtypeStruct:
         """Return lazy dtype metadata preserving ``weak_type``."""
-        return jax.ShapeDtypeStruct((), self.values.dtype, weak_type=self.values.weak_type)
+        return require_value_spec(self.values)
 
     @property
     @override
     def dtype(self) -> jnp.dtype:
         """Return the stored table dtype."""
-        return self.values.dtype
+        return self._value_spec().dtype
 
     @override
-    def _zeros_like_value(self, shape: tuple[int, ...]) -> Float[jax.Array, "..."]:
-        """Return zeros of the stored dtype without evaluating coalitions."""
-        return jnp.zeros(shape, dtype=self.values.dtype)
+    def _zeros_like_value(self, shape: tuple[int, ...]) -> Float[V, "..."]:
+        """Return zeros of the stored value type and dtype without evaluating coalitions."""
+        if isinstance(self.values, jax.Array):
+            return cast("Float[V, '...']", jnp.zeros(shape, dtype=self.values.dtype))
+        return cast(
+            "Float[V, '...']", jf.jax_zeros_like(self.values, shape=shape, dtype=self.values.dtype)
+        )
 
     @override
     def astype(
@@ -143,14 +157,14 @@ class DenseGame[
     def _lookup_packed(
         self,
         coalition: UInt8[jax.Array, "#*batch ({self.n_players}+7)//8"],
-    ) -> Float[jax.Array, "*batch"]:
+    ) -> Float[V, "*batch"]:
         """Look up packed subsets in the dense table, ignoring unused padding bits.
 
         Raises:
             TypeCheckError: The game and coalition batch shapes are incompatible.
             ValueError: The player count exceeds the enabled index width.
         """
-        if not is_bearable(self, Shaped[DenseGame[P, Any], "#*batch"]):
+        if not is_bearable(self, Shaped[DenseGame[P, Any, Any], "#*batch"]):
             msg = "Incompatible game and coalition batch shapes."
             raise TypeCheckError(msg)
         n_players = self.players.n_players
@@ -162,38 +176,41 @@ class DenseGame[
         index = jnp.sum(coalition.astype(index_dtype) << shifts, axis=-1, dtype=index_dtype)
         index &= jnp.array((1 << n_players) - 1, dtype=index_dtype)
         shape = jnp.broadcast_shapes(self.shape, index.shape)
-        table = jnp.broadcast_to(self.values, (*shape, self.values.shape[-1]))
+        table = jf.jax_broadcast_to(self.values, (*shape, self.values.shape[-1]))
         index = jnp.broadcast_to(index, shape)
-        return jnp.take_along_axis(table, index[..., None], axis=-1)[..., 0]
+        return cast(
+            "Float[V, '*batch']",
+            jf.jax_take_along_axis(table, index[..., None], axis=-1, mode="clip")[..., 0],
+        )
 
     def _lookup_bool(
         self,
         coalition: Bool[jax.Array, "... {self.n_players}"],
-    ) -> Float[jax.Array, "..."]:
+    ) -> Float[V, "..."]:
         """Pack boolean subsets and delegate to the JIT-compiled table lookup."""
         return self._lookup_packed(pack_bool_coalition(coalition))
 
     def _reconcile_lookup(
         self,
-        out: Float[jax.Array, "..."],
+        out: Float[V, "..."],
         coalition: jax.Array,
         basis: FinitePlayerBasis,
-    ) -> Float[jax.Array, "..."]:
+    ) -> Float[V, "..."]:
         params = basis.weight_parameters
         if params or (basis.requires_inexact and not jnp.issubdtype(out.dtype, jnp.inexact)):
             target_dtype = resolve_weight_dtype(out, *params)
             if out.dtype != target_dtype:
-                out = out.astype(target_dtype)
+                out = cast_value(out, target_dtype, copy=False, device=None)
         target_batch = jnp.broadcast_shapes(self.shape, coalition.shape[:-1], basis.shape)
         if out.shape != target_batch:
-            out = jnp.broadcast_to(out, target_batch)
+            out = cast("Float[V, '...']", jf.jax_broadcast_to(out, target_batch))
         return out
 
     def _dense_lookup_packed(
         self,
         coalition: UInt8[jax.Array, "#*batch ({self.n_players}+7)//8"],
         basis: FinitePlayerBasis,
-    ) -> Any:  # noqa: ANN401 - returns Array or NotImplemented
+    ) -> Any:  # noqa: ANN401 - returns Value or NotImplemented
         """Look up packed subsets only when ``basis`` matches ``self.storage_basis``."""
         if not self.storage_basis.matches(basis):
             return NotImplemented
@@ -203,7 +220,7 @@ class DenseGame[
         self,
         coalition: Bool[jax.Array, "... {self.n_players}"],
         basis: FinitePlayerBasis,
-    ) -> Any:  # noqa: ANN401 - returns Array or NotImplemented
+    ) -> Any:  # noqa: ANN401 - returns Value or NotImplemented
         """Look up boolean subsets only when ``basis`` matches ``self.storage_basis``."""
         if not self.storage_basis.matches(basis):
             return NotImplemented
@@ -214,11 +231,11 @@ def _evaluate_dense_table[P](
     game: FinitePlayerGame[P, Any],
     basis: FinitePlayerBasis,
     target_name: str,
-) -> tuple[Float[jax.Array, "..."], FinitePlayers[P]]:
+) -> tuple[JaxValue, FinitePlayers[P]]:
     """Evaluate ``game`` on every subset in ``basis`` to build a ``(*batch, 2**n)`` table."""
     spec = game._value_spec()  # noqa: SLF001 - internal lazy abstract dtype hook
     if not spec.weak_type and not jnp.issubdtype(spec.dtype, jnp.floating):
-        msg = f"{target_name} requires floating jax.Array values, got dtype={spec.dtype}."
+        msg = f"{target_name} requires floating JaxValue values, got dtype={spec.dtype}."
         raise CastUnavailable(msg)
     n_players = game.n_players
     target_batch = jnp.broadcast_shapes(game.shape, basis.shape)
@@ -230,22 +247,17 @@ def _evaluate_dense_table[P](
         if isinstance(basis, CoalitionBasis)
         else game.coefficients(patterns, basis=basis)
     )
-    if not isinstance(raw_values, jax.Array) or not jnp.issubdtype(raw_values.dtype, jnp.floating):
-        msg = (
-            f"{target_name} requires floating jax.Array values, got "
-            f"{type(raw_values).__name__} (dtype={getattr(raw_values, 'dtype', None)})."
-        )
-        raise CastUnavailable(msg)
-    values = jnp.moveaxis(raw_values, 0, -1)
+    checked = _require_dense_values(raw_values, target_name)
+    values = cast("JaxValue", jf.jax_moveaxis(checked, 0, -1))
     players = game.players
-    if not isinstance(values, Tracer):
+    if not any(isinstance(leaf, Tracer) for leaf in jax.tree.leaves(values)):
         devices = values.devices()
         if len(devices) == 1 and players.devices() != devices:
             players = players.to_device(next(iter(devices)))
     return values, players
 
 
-def _materialize_dense[P, DenseT: DenseGame[Any, Any]](
+def _materialize_dense[P, DenseT: DenseGame[Any, Any, Any]](
     game: FinitePlayerGame[P, Any],
     target_cls: type[DenseT],
 ) -> DenseT:
@@ -264,16 +276,20 @@ def _materialize_dense[P, DenseT: DenseGame[Any, Any]](
     for src in direct_bases:
         if has_dense_transform(src, target_basis):
             table, players = _evaluate_dense_table(game, src, target_name)
-            transformed = resolve_dense_transform(table, game.n_players, src, target_basis)
-            return target_cls(transformed, players)
+            reqs = dense_transform_required_functions(src, target_basis)
+            if _supports_dense_functions(table, reqs):
+                transformed = resolve_dense_transform(table, game.n_players, src, target_basis)
+                return target_cls(transformed, players)
 
     # 3. Pointwise Coalition evaluation + bulk dense transform (e.g. BetaBasis -> DenseMoebiusGame).
     if not isinstance(target_basis, CoalitionBasis) and has_dense_transform(
         COALITION, target_basis
     ):
         table, players = _evaluate_dense_table(game, COALITION, target_name)
-        transformed = resolve_dense_transform(table, game.n_players, COALITION, target_basis)
-        return target_cls(transformed, players)
+        reqs = dense_transform_required_functions(COALITION, target_basis)
+        if _supports_dense_functions(table, reqs):
+            transformed = resolve_dense_transform(table, game.n_players, COALITION, target_basis)
+            return target_cls(transformed, players)
 
     # 4. General pointwise evaluation in target_basis.
     values, players = _evaluate_dense_table(game, target_basis, target_name)
@@ -281,22 +297,24 @@ def _materialize_dense[P, DenseT: DenseGame[Any, Any]](
 
 
 def _wire_dense_pair(
-    src_cls: type[DenseGame[Any, Any]],
-    dst_cls: type[DenseGame[Any, Any]],
+    src_cls: type[DenseGame[Any, Any, Any]],
+    dst_cls: type[DenseGame[Any, Any, Any]],
 ) -> None:
     if not has_dense_transform(src_cls.storage_basis, dst_cls.storage_basis):
         return
 
-    def _convert(game: DenseGame[Any, Any]) -> DenseGame[Any, Any]:
+    def _convert(game: DenseGame[Any, Any, Any]) -> DenseGame[Any, Any, Any]:
+        reqs = dense_transform_required_functions(src_cls.storage_basis, dst_cls.storage_basis)
+        values = _require_dense_values(game.values, dst_cls.__name__, required_functions=reqs)
         transformed = resolve_dense_transform(
-            game.values, game.n_players, src_cls.storage_basis, dst_cls.storage_basis
+            values, game.n_players, src_cls.storage_basis, dst_cls.storage_basis
         )
         return dst_cls(transformed, game.players)
 
     caster(src_cls, dst_cls, _convert, cost=_DENSE_TRANSFORM_COST)
 
 
-def register_dense_game[DenseT: type[DenseGame[Any, Any]]](cls: DenseT) -> DenseT:
+def register_dense_game[DenseT: type[DenseGame[Any, Any, Any]]](cls: DenseT) -> DenseT:
     """Register direct lookups, pairwise dense casts, and fallback materialization for ``cls``.
 
     Apply *outside* ``@dataclass(slots=True)`` so registrations bind to the final replacement class.
@@ -313,7 +331,7 @@ def register_dense_game[DenseT: type[DenseGame[Any, Any]]](cls: DenseT) -> Dense
         _wire_dense_pair(cls, other)
         _wire_dense_pair(other, cls)
 
-    def _fallback_materialize(game: FinitePlayerGame[Any, Any]) -> DenseGame[Any, Any]:
+    def _fallback_materialize(game: FinitePlayerGame[Any, Any]) -> DenseGame[Any, Any, Any]:
         return _materialize_dense(game, cls)
 
     caster(FinitePlayerGame, cls, _fallback_materialize, cost=_DENSE_FALLBACK_COST)
@@ -327,7 +345,7 @@ def register_dense_game[DenseT: type[DenseGame[Any, Any]]](cls: DenseT) -> Dense
 @register_dense_game
 @typechecked
 @dataclass(slots=True, frozen=True, weakref_slot=True)
-class DenseCoalitionGame[P](DenseGame[P, "DenseCoalitionGame[P]"]):
+class DenseCoalitionGame[P, V: JaxValue = JaxValue](DenseGame[P, V, "DenseCoalitionGame[P, V]"]):
     """A batch of finite games stored as dense coalition-value tables.
 
     Entry ``i`` holds ``v(S_i)`` where ``S_i`` has little-endian membership bits ``i``.
@@ -337,15 +355,15 @@ class DenseCoalitionGame[P](DenseGame[P, "DenseCoalitionGame[P]"]):
     storage_basis: ClassVar[FinitePlayerBasis] = COALITION
 
     @override
-    def empty_value(self) -> Float[jax.Array, "..."]:
+    def empty_value(self) -> Float[V, "..."]:
         """Read the empty-coalition value directly from index zero."""
-        return self.values[..., 0]
+        return cast("Float[V, '...']", self.values[..., 0])
 
 
 @register_dense_game
 @typechecked
 @dataclass(slots=True, frozen=True, weakref_slot=True)
-class DenseMoebiusGame[P](DenseGame[P, "DenseMoebiusGame[P]"]):
+class DenseMoebiusGame[P, V: JaxValue = JaxValue](DenseGame[P, V, "DenseMoebiusGame[P, V]"]):
     """A batch of finite games stored as dense Möbius-coefficient tables.
 
     Entry ``i`` holds ``m(T_i)`` where ``T_i`` has little-endian membership bits ``i``.
@@ -354,20 +372,20 @@ class DenseMoebiusGame[P](DenseGame[P, "DenseMoebiusGame[P]"]):
     storage_basis: ClassVar[FinitePlayerBasis] = MOEBIUS
 
     @override
-    def empty_value(self) -> Float[jax.Array, "..."]:
+    def empty_value(self) -> Float[V, "..."]:
         """Read ``v(empty) = m(empty)`` directly from index zero."""
-        return self.values[..., 0]
+        return cast("Float[V, '...']", self.values[..., 0])
 
     @override
-    def contributions(self) -> Float[jax.Array, "..."]:
+    def contributions(self) -> Float[V, "..."]:
         """Read singleton Möbius coefficients directly from power-of-two indices."""
         if self.n_players == 0:
-            return jnp.zeros((*self.shape, 0), dtype=self.values.dtype)
+            return self._zeros_like_value((*self.shape, 0))
         idx = jnp.asarray(1 << np.arange(self.n_players))
-        return self.values[..., idx]
+        return cast("Float[V, '...']", self.values[..., idx])
 
     @order_coefficients_for(MoebiusBasis)
-    def _moebius_by_order(self, order: int) -> Any:  # noqa: ANN401 - returns Array or NotImplemented
+    def _moebius_by_order(self, order: int) -> Any:  # noqa: ANN401 - returns Value or NotImplemented
         """Use direct O(1)/O(n) slices for order-0 and order-1 Möbius queries."""
         if order == 0:
             return self.values[..., :1]
@@ -379,7 +397,7 @@ class DenseMoebiusGame[P](DenseGame[P, "DenseMoebiusGame[P]"]):
 @register_dense_game
 @typechecked
 @dataclass(slots=True, frozen=True, weakref_slot=True)
-class DenseFourierGame[P](DenseGame[P, "DenseFourierGame[P]"]):
+class DenseFourierGame[P, V: JaxValue = JaxValue](DenseGame[P, V, "DenseFourierGame[P, V]"]):
     """A batch of finite games stored as dense Fourier-coefficient tables.
 
     Entry ``i`` holds ``f(T_i)`` where ``T_i`` has little-endian membership bits ``i``.
@@ -388,6 +406,6 @@ class DenseFourierGame[P](DenseGame[P, "DenseFourierGame[P]"]):
     storage_basis: ClassVar[FinitePlayerBasis] = FOURIER
 
     @override
-    def empty_value(self) -> Float[jax.Array, "..."]:
+    def empty_value(self) -> Float[V, "..."]:
         """Compute ``v(empty) = sum_T f(T)`` directly across the stored table."""
-        return jnp.sum(self.values, axis=-1, dtype=self.values.dtype)
+        return cast("Float[V, '...']", jf.jax_sum(self.values, axis=-1, dtype=self.dtype))

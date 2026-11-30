@@ -1,15 +1,20 @@
 """Shared scatter, dense-table, and sparse-lookup helpers for finite games."""
 
 import math
+from collections.abc import Callable, Collection
+from typing import Any, cast
 
 import jax
 import jax.numpy as jnp
 from flextype import CastUnavailable
 from jaxtyping import Bool, Float
 from ndlike import jax_functions as jf
+from ndlike.jax_like import JaxLike
+from ndlike.protected_axis.jax import JaxAxisProtected
 
 from shapiq.coalition.coalition import order_interactions, powerset, subset_patterns
 from shapiq.typing import typechecked
+from shapiq.value._dtype import value_spec
 from shapiq.value.value import JaxValue
 
 __all__ = [
@@ -20,6 +25,7 @@ __all__ = [
     "_order_interactions",
     "_require_dense_values",
     "_scatter_basis_coefficients",
+    "_supports_dense_functions",
     "powerset",
     "subset_patterns",
 ]
@@ -27,14 +33,52 @@ __all__ = [
 _order_interactions = order_interactions
 
 
-def _require_dense_values(values: object, target_name: str = "DenseGame") -> jax.Array:
-    """Validate that stored values are a floating ``jax.Array`` for a dense game."""
-    if not isinstance(values, jax.Array) or not jnp.issubdtype(values.dtype, jnp.floating):
+def _supports_dense_functions(
+    values: object,
+    required_functions: Collection[Callable[..., Any]],
+) -> bool:
+    """Return whether ``values`` permits every ``ndlike`` function in ``required_functions``."""
+    if not required_functions or not isinstance(values, JaxAxisProtected):
+        return True
+    return frozenset(required_functions).issubset(type(values).permitted_functions)
+
+
+def _require_dense_values(
+    values: object,
+    target_name: str = "DenseGame",
+    *,
+    require_scatter_add: bool = False,
+    required_functions: Collection[Callable[..., Any]] = (),
+) -> JaxValue:
+    """Validate that stored values are a floating ``JaxValue`` compatible with dense storage."""
+    spec = value_spec(values)
+    if (
+        not isinstance(values, (jax.Array, JaxLike))
+        or spec is None
+        or not jnp.issubdtype(spec.dtype, jnp.floating)
+    ):
         msg = (
-            f"{target_name} requires floating jax.Array values, got {type(values).__name__} "
+            f"{target_name} requires floating JaxValue values, got {type(values).__name__} "
             f"(dtype={getattr(values, 'dtype', None)})."
         )
         raise CastUnavailable(msg)
+    if isinstance(values, JaxAxisProtected):
+        if require_scatter_add and "add" not in type(values).permitted_at_methods:
+            msg = (
+                f"{target_name} scatter requires 'add' in {type(values).__name__}."
+                "permitted_at_methods."
+            )
+            raise CastUnavailable(msg)
+        if required_functions and not _supports_dense_functions(values, required_functions):
+            missing = ", ".join(
+                sorted(
+                    getattr(fn, "__name__", repr(fn))
+                    for fn in required_functions
+                    if fn not in type(values).permitted_functions
+                )
+            )
+            msg = f"{target_name} requires {{{missing}}} on {type(values).__name__}."
+            raise CastUnavailable(msg)
     return values
 
 
@@ -49,24 +93,33 @@ def _check_dense_n_players(n_players: int) -> jnp.dtype:
     return index_dtype
 
 
-def _scatter_basis_coefficients(
-    values: Float[jax.Array, "*batch n_interactions"],
+def _scatter_basis_coefficients[V: JaxValue](
+    values: Float[V, "*batch n_interactions"],
     interactions: Bool[jax.Array, "#*batch n_interactions {n_players}"],
     n_players: int,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Scatter basis coefficients into a dense ``(*batch, 2**n_players)`` accumulation table.
 
     Coalition indices follow little-endian bit order where bit ``j`` corresponds to local
     player ``j``. Duplicate interactions are summed via additive scatter in ``values.dtype``.
+    Accumulation buffers use an explicit strong ``dtype=values.dtype`` so scattered dense
+    tables match sparse evaluation's strong dtype semantics.
     """
     index_dtype = _check_dense_n_players(n_players)
     batch_shape = values.shape[:-1]
     n_interactions = values.shape[-1]
+    target_dtype = values.dtype
     if n_players == 0:
-        return jnp.sum(values, axis=-1, keepdims=True, dtype=values.dtype)
+        return cast(
+            "Float[V, '*batch n_coalitions']",
+            jf.jax_sum(values, axis=-1, keepdims=True, dtype=target_dtype),
+        )
     n_coalitions = 1 << n_players
     if n_interactions == 0 or 0 in batch_shape:
-        return jnp.zeros((*batch_shape, n_coalitions), dtype=values.dtype)
+        return cast(
+            "Float[V, '*batch n_coalitions']",
+            jf.jax_zeros_like(values, shape=(*batch_shape, n_coalitions), dtype=target_dtype),
+        )
 
     weights = jnp.left_shift(
         jnp.asarray(1, dtype=index_dtype),
@@ -75,30 +128,39 @@ def _scatter_basis_coefficients(
     indices = jnp.sum(interactions.astype(index_dtype) * weights, axis=-1, dtype=index_dtype)
 
     if math.prod(interactions.shape[:-2]) == 1:
-        table = jnp.zeros((*batch_shape, n_coalitions), dtype=values.dtype)
-        return table.at[..., indices.reshape(n_interactions)].add(values)
+        table = jf.jax_zeros_like(values, shape=(*batch_shape, n_coalitions), dtype=target_dtype)
+        return cast(
+            "Float[V, '*batch n_coalitions']",
+            table.at[..., indices.reshape(n_interactions)].add(values),
+        )
 
     batch_size = math.prod(batch_shape)
     batch_idx = jnp.arange(batch_size)[:, None]
     indices_flat = jnp.broadcast_to(indices, (*batch_shape, n_interactions)).reshape(
         batch_size, n_interactions
     )
-    values_flat = values.reshape(batch_size, n_interactions)
-    table_flat = jnp.zeros((batch_size, n_coalitions), dtype=values.dtype)
+    values_flat = jf.jax_reshape(values, (batch_size, n_interactions))
+    table_flat = jf.jax_zeros_like(values, shape=(batch_size, n_coalitions), dtype=target_dtype)
     table_flat = table_flat.at[batch_idx, indices_flat].add(values_flat)
-    return table_flat.reshape(*batch_shape, n_coalitions)
+    return cast(
+        "Float[V, '*batch n_coalitions']",
+        jf.jax_reshape(table_flat, (*batch_shape, n_coalitions)),
+    )
 
 
-def _additive_to_coalition_values(
-    empty: Float[jax.Array, "*batch"],
-    contributions: Float[jax.Array, "*batch {n_players}"],
+def _additive_to_coalition_values[V: JaxValue](
+    empty: Float[V, "*batch"],
+    contributions: Float[V, "*batch {n_players}"],
     n_players: int,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Build coalition values for a 1-additive game in ``O(2**n_players)`` operations."""
-    table = empty[..., None]
+    table: JaxValue = jf.jax_expand_dims(empty, axis=-1)
     for player in range(n_players):
-        table = jnp.concatenate((table, table + contributions[..., player : player + 1]), axis=-1)
-    return table
+        table = jf.jax_concatenate(
+            (table, jf.jax_add(table, contributions[..., player : player + 1])),
+            axis=-1,
+        )
+    return cast("Float[V, '*batch n_coalitions']", table)
 
 
 @typechecked

@@ -104,222 +104,280 @@ def _broadcast_basis_array(arr: jax.Array, target_batch: tuple[int, ...]) -> jax
 # =============================================================================
 
 
-@register_dense_transform(CoalitionBasis, MoebiusBasis)
-def _dense_coalition_to_moebius(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(CoalitionBasis, MoebiusBasis, required_functions=(jf.jax_subtract,))
+def _dense_coalition_to_moebius[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: CoalitionBasis,
     dst_basis: MoebiusBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the fast Möbius transform (Coalition -> Möbius) in ``O(n * 2**n)``."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low, high - low), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((low, jf.jax_subtract(high, low)), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(MoebiusBasis, CoalitionBasis)
-def _dense_moebius_to_coalition(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(MoebiusBasis, CoalitionBasis, required_functions=(jf.jax_add,))
+def _dense_moebius_to_coalition[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: MoebiusBasis,
     dst_basis: CoalitionBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the fast zeta transform (Möbius -> Coalition) in ``O(n * 2**n)``."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low, low + high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((low, jf.jax_add(low, high)), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(CoalitionBasis, FourierBasis)
-def _dense_coalition_to_fourier(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    CoalitionBasis,
+    FourierBasis,
+    required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
+)
+def _dense_coalition_to_fourier[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: CoalitionBasis,
     dst_basis: FourierBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the normalized fast Walsh-Hadamard transform (Coalition -> Fourier)."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     half = jnp.asarray(0.5, dtype=table.dtype)
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
-        half_low = half * out[..., 0, :]
-        half_high = half * out[..., 1, :]
-        out = jnp.stack((half_low + half_high, half_low - half_high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
+        half_low = jf.jax_multiply(half, out[..., 0, :])
+        half_high = jf.jax_multiply(half, out[..., 1, :])
+        out = jf.jax_stack(
+            (jf.jax_add(half_low, half_high), jf.jax_subtract(half_low, half_high)), axis=-2
+        )
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(FourierBasis, CoalitionBasis)
-def _dense_fourier_to_coalition(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    FourierBasis, CoalitionBasis, required_functions=(jf.jax_add, jf.jax_subtract)
+)
+def _dense_fourier_to_coalition[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: FourierBasis,
     dst_basis: CoalitionBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the unnormalized fast Walsh-Hadamard transform (Fourier -> Coalition)."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low + high, low - high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((jf.jax_add(low, high), jf.jax_subtract(low, high)), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(MoebiusBasis, FourierBasis)
-def _dense_moebius_to_fourier(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    MoebiusBasis,
+    FourierBasis,
+    required_functions=(jf.jax_add, jf.jax_multiply, jf.jax_negative),
+)
+def _dense_moebius_to_fourier[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: MoebiusBasis,
     dst_basis: FourierBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the direct Möbius -> Fourier Kronecker transform in ``O(n * 2**n)``."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     half = jnp.asarray(0.5, dtype=table.dtype)
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        half_high = half * high
-        out = jnp.stack((low + half_high, -half_high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        half_high = jf.jax_multiply(half, high)
+        out = jf.jax_stack((jf.jax_add(low, half_high), jf.jax_negative(half_high)), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(FourierBasis, MoebiusBasis)
-def _dense_fourier_to_moebius(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    FourierBasis, MoebiusBasis, required_functions=(jf.jax_add, jf.jax_multiply)
+)
+def _dense_fourier_to_moebius[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: FourierBasis,
     dst_basis: MoebiusBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the direct Fourier -> Möbius Kronecker transform in ``O(n * 2**n)``."""
     del src_basis, dst_basis
     batch_shape = table.shape[:-1]
-    out = table
+    out: JaxValue = table
     neg_two = jnp.asarray(-2.0, dtype=table.dtype)
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low + high, neg_two * high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((jf.jax_add(low, high), jf.jax_multiply(neg_two, high)), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-def _prepare_dense_wb(
-    table: Float[jax.Array, "*batch n_coalitions"],
+def _prepare_dense_wb[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     basis: WeightedBanzhafBasis,
-) -> tuple[jax.Array, jax.Array, tuple[int, ...]]:
+) -> tuple[JaxValue, jax.Array, tuple[int, ...]]:
     (p_raw,) = basis.weight_parameters
     target_dtype = resolve_weight_dtype(table, p_raw)
     batch_shape = jnp.broadcast_shapes(table.shape[:-1], basis.shape)
-    out = jnp.broadcast_to(table.astype(target_dtype), (*batch_shape, table.shape[-1]))
+    out = jf.jax_broadcast_to(table.astype(target_dtype), (*batch_shape, table.shape[-1]))
     p = jnp.broadcast_to(p_raw.astype(_weight_cast_dtype(target_dtype)), batch_shape)
     return out, p, batch_shape
 
 
-@register_dense_transform(CoalitionBasis, WeightedBanzhafBasis)
-def _dense_coalition_to_wb(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    CoalitionBasis,
+    WeightedBanzhafBasis,
+    required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
+)
+def _dense_coalition_to_wb[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: CoalitionBasis,
     dst_basis: WeightedBanzhafBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the ``O(n * 2**n)`` Kronecker pass ``[[1 - p, p], [-1, 1]]``."""
     del src_basis
     out, p, batch_shape = _prepare_dense_wb(table, dst_basis)
     p_step = p[..., None, None]
     one_minus_p = 1 - p_step
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((one_minus_p * low + p_step * high, high - low), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack(
+            (
+                jf.jax_add(jf.jax_multiply(one_minus_p, low), jf.jax_multiply(p_step, high)),
+                jf.jax_subtract(high, low),
+            ),
+            axis=-2,
+        )
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(WeightedBanzhafBasis, CoalitionBasis)
-def _dense_wb_to_coalition(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    WeightedBanzhafBasis,
+    CoalitionBasis,
+    required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
+)
+def _dense_wb_to_coalition[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: WeightedBanzhafBasis,
     dst_basis: CoalitionBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the ``O(n * 2**n)`` Kronecker pass ``[[1, -p], [1, 1 - p]]``."""
     del dst_basis
     out, p, batch_shape = _prepare_dense_wb(table, src_basis)
     p_step = p[..., None, None]
     one_minus_p = 1 - p_step
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low - p_step * high, low + one_minus_p * high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack(
+            (
+                jf.jax_subtract(low, jf.jax_multiply(p_step, high)),
+                jf.jax_add(low, jf.jax_multiply(one_minus_p, high)),
+            ),
+            axis=-2,
+        )
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(MoebiusBasis, WeightedBanzhafBasis)
-def _dense_moebius_to_wb(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    MoebiusBasis, WeightedBanzhafBasis, required_functions=(jf.jax_add, jf.jax_multiply)
+)
+def _dense_moebius_to_wb[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: MoebiusBasis,
     dst_basis: WeightedBanzhafBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the ``O(n * 2**n)`` Kronecker pass ``[[1, p], [0, 1]]``."""
     del src_basis
     out, p, batch_shape = _prepare_dense_wb(table, dst_basis)
     p_step = p[..., None, None]
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low + p_step * high, high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((jf.jax_add(low, jf.jax_multiply(p_step, high)), high), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
-@register_dense_transform(WeightedBanzhafBasis, MoebiusBasis)
-def _dense_wb_to_moebius(
-    table: Float[jax.Array, "*batch n_coalitions"],
+@register_dense_transform(
+    WeightedBanzhafBasis, MoebiusBasis, required_functions=(jf.jax_subtract, jf.jax_multiply)
+)
+def _dense_wb_to_moebius[V: JaxValue](
+    table: Float[V, "*batch n_coalitions"],
     n_players: int,
     *,
     src_basis: WeightedBanzhafBasis,
     dst_basis: MoebiusBasis,
-) -> Float[jax.Array, "*batch n_coalitions"]:
+) -> Float[V, "*batch n_coalitions"]:
     """Apply the ``O(n * 2**n)`` Kronecker pass ``[[1, -p], [0, 1]]``."""
     del dst_basis
     out, p, batch_shape = _prepare_dense_wb(table, src_basis)
     p_step = p[..., None, None]
     for k in range(n_players):
-        out = out.reshape(*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k)
+        out = jf.jax_reshape(out, (*batch_shape, 1 << (n_players - 1 - k), 2, 1 << k))
         low = out[..., 0, :]
         high = out[..., 1, :]
-        out = jnp.stack((low - p_step * high, high), axis=-2)
-    return out.reshape(*batch_shape, 1 << n_players)
+        out = jf.jax_stack((jf.jax_subtract(low, jf.jax_multiply(p_step, high)), high), axis=-2)
+    return cast(
+        "Float[V, '*batch n_coalitions']", jf.jax_reshape(out, (*batch_shape, 1 << n_players))
+    )
 
 
 # =============================================================================
