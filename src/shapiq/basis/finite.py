@@ -28,6 +28,8 @@ from shapiq.value._dtype import (
 from .base import Basis
 
 if TYPE_CHECKING:
+    from jax.typing import DTypeLike
+
     from shapiq.game.finite import FinitePlayerGame
 
 _BATCH = jnp.empty((0,), dtype=jnp.uint8)
@@ -313,11 +315,13 @@ class _BetaFamilyBasis(FinitePlayerBasis):
     requires_inexact: ClassVar[bool] = True
 
     @abstractmethod
-    def moments(self, max_order: int, dtype: jnp.dtype) -> Float[jax.Array, "*batch {max_order}+1"]:
+    def moments(
+        self, max_order: int, dtype: "DTypeLike"
+    ) -> Float[jax.Array, "*batch {max_order}+1"]:
         """Return distribution moments ``mu_r = E[p**r]`` for ``r = 0..max_order``."""
 
     def inverse_moments(
-        self, max_order: int, dtype: jnp.dtype
+        self, max_order: int, dtype: "DTypeLike"
     ) -> Float[jax.Array, "*batch {max_order}+1"]:
         """Return the binomial inverse sequence ``d_r`` satisfying ``sum_j C(r, j) mu_{r-j} d_j = delta_{r,0}``."""
         mu = self.moments(max_order, dtype)
@@ -331,7 +335,7 @@ class _BetaFamilyBasis(FinitePlayerBasis):
         return jnp.stack(d_list, axis=-1)
 
     def basis_table(
-        self, max_order: int, dtype: jnp.dtype
+        self, max_order: int, dtype: "DTypeLike"
     ) -> Float[jax.Array, "*batch {max_order}+1 {max_order}+1"]:
         """Return table ``B[..., t, k] = sum_{j=0}^k C(k, j) d_{t - j}`` for ``0 <= k <= t <= max_order``."""
         d = self.inverse_moments(max_order, dtype)
@@ -421,7 +425,9 @@ class BetaBasis[OwnerT: JaxLike[Any] = "BetaBasis[Any]"](
             return bool(jnp.all(a1 == a2) and jnp.all(b1 == b2))
 
     @override
-    def moments(self, max_order: int, dtype: jnp.dtype) -> Float[jax.Array, "*batch {max_order}+1"]:
+    def moments(
+        self, max_order: int, dtype: "DTypeLike"
+    ) -> Float[jax.Array, "*batch {max_order}+1"]:
         """Return Beta moments ``mu_r = E[p**r]`` for ``r = 0..max_order``."""
         alpha = jnp.asarray(self.alpha).astype(dtype)
         beta = jnp.asarray(self.beta).astype(dtype)
@@ -454,7 +460,9 @@ class BernoulliBasis(_BetaFamilyBasis, JaxAxisProtected["BernoulliBasis"]):
         return ()
 
     @override
-    def moments(self, max_order: int, dtype: jnp.dtype) -> Float[jax.Array, "*batch {max_order}+1"]:
+    def moments(
+        self, max_order: int, dtype: "DTypeLike"
+    ) -> Float[jax.Array, "*batch {max_order}+1"]:
         """Return uniform moments ``mu_r = 1 / (r + 1)``."""
         return jnp.broadcast_to(
             jnp.reciprocal(jnp.arange(1, max_order + 2, dtype=dtype)),

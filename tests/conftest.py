@@ -1,7 +1,7 @@
 """Opt in to exhaustive typeguard checking without changing normal runtime tests."""
 
 import sys
-from typing import TypeAliasType, TypeVar, get_origin, is_protocol
+from typing import TypeAliasType, TypeVar, get_args, get_origin, is_protocol
 
 import pytest
 
@@ -48,6 +48,17 @@ def pytest_configure(config: pytest.Config) -> None:
                 expected_type = bound
         if isinstance(expected_type, TypeAliasType):
             expected_type = expected_type.__value__
+        if get_origin(expected_type) is type:
+            type_args = get_args(expected_type)
+            if type_args:
+                inner = type_args[0]
+                if isinstance(inner, TypeVar) and inner.__bound__ is not None:
+                    inner = inner.__bound__
+                if isinstance(inner, TypeAliasType):
+                    inner = inner.__value__
+                origin = get_origin(inner)
+                if origin is not None:
+                    expected_type = type[origin]
         return check_type(argname, value, expected_type, *args, **kwargs)
 
     monkeypatch.setattr(typeguard, "check_type", check_expected_type)
