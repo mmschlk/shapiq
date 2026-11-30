@@ -72,10 +72,12 @@ def test_finite_players_interactions_canonical_order_and_correspondence():
             terms = players.interactions(order=order)
             order_vals = game.coefficients(order=order, basis=basis)
             assert order_vals.shape == (2, len(terms))
-            for j in range(len(terms)):
+            pointwise = jnp.moveaxis(game.coefficients(terms[:, None], basis=basis), 0, -1)
+            assert jnp.allclose(order_vals, pointwise, atol=1e-5)
+            if order == 2:
                 assert jnp.allclose(
-                    order_vals[..., j],
-                    game.coefficients(terms[j], basis=basis),
+                    order_vals[..., 0],
+                    game.coefficients(terms[0], basis=basis),
                     atol=1e-5,
                 )
 

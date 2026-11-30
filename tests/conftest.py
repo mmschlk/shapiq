@@ -1,9 +1,26 @@
-"""Opt in to exhaustive typeguard checking without changing normal runtime tests."""
+"""Pytest configuration: JAX persistent compilation cache and optional ``--typeguard``."""
 
+import os
 import sys
+from pathlib import Path
 from typing import TypeAliasType, TypeVar, get_args, get_origin, is_protocol
 
 import pytest
+
+
+def _configure_jax_compilation_cache() -> None:
+    """Enable a shared JAX persistent compilation cache under ``.pytest_cache/jax``.
+
+    Respects any explicit ``JAX_COMPILATION_CACHE_DIR`` or persistent-cache thresholds already
+    set in the environment, and runs before test modules import ``jax`` or ``shapiq``.
+    """
+    cache_dir = Path(__file__).resolve().parent.parent / ".pytest_cache" / "jax"
+    os.environ.setdefault("JAX_COMPILATION_CACHE_DIR", str(cache_dir))
+    os.environ.setdefault("JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS", "0")
+    os.environ.setdefault("JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES", "0")
+
+
+_configure_jax_compilation_cache()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

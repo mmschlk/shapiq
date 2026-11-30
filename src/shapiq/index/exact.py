@@ -53,6 +53,7 @@ class ExactComputer(JaxAxisProtected["ExactComputer"]):
         return index.build(values, interactions, self.table.players)
 
 
+@jax.jit
 def discrete_derivative_coefficients(
     index: Shaped[DiscreteDerivativeIndex[Any], "#*batch"],
     coalitions: Bool[jax.Array, "#*batch n_coalitions n_players"],

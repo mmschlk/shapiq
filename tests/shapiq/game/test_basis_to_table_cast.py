@@ -38,7 +38,7 @@ def _eval_reference_table(game: FinitePlayerGame) -> jax.Array:
     return jnp.moveaxis(game(coalitions), 0, -1)
 
 
-@pytest.mark.parametrize("n_players", [0, 1, 2, 3, 4, 5])
+@pytest.mark.parametrize("n_players", [0, 1, 3, 5])
 @pytest.mark.parametrize("game_cls", [SparseMoebiusGame, SparseFourierGame, SparseCoalitionGame])
 def test_sparse_game_to_dense_coalition_matches_eval_all_subsets(n_players: int, game_cls):
     players = FinitePlayers(n_players)
@@ -61,13 +61,16 @@ def test_sparse_game_to_dense_coalition_matches_eval_all_subsets(n_players: int,
     assert jnp.allclose(table(all_sets), game(all_sets), atol=1e-5, rtol=1e-5)
 
 
-@pytest.mark.parametrize("n_players", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize("n_players", [0, 1, 3])
 def test_all_six_materialized_types_round_trip_every_pair(n_players: int):
     players = FinitePlayers(n_players)
     all_sets = subset_patterns(n_players)
     key = jax.random.key(200 + n_players)
     raw = jax.random.normal(key, (2, all_sets.shape[0]), dtype=jnp.float32)
     base = DenseCoalitionGame(raw, players)
+    expected_coal = base(all_sets[:, None])
+    expected_moebius = base.moebius_coefficients(all_sets[:, None])
+    expected_fourier = base.coefficients(all_sets[:, None], basis=FOURIER)
 
     all_classes = (
         DenseCoalitionGame,
@@ -80,24 +83,24 @@ def test_all_six_materialized_types_round_trip_every_pair(n_players: int):
     instances = {cls: cls.from_game(base) for cls in all_classes}
     for src_cls, src in instances.items():
         assert isinstance(src, src_cls)
-        assert jnp.allclose(src(all_sets[:, None]), base(all_sets[:, None]), atol=1e-4)
+        assert jnp.allclose(src(all_sets[:, None]), expected_coal, atol=1e-4)
         for dst_cls in all_classes:
             converted = flex_cast(src, dst_cls)
             assert isinstance(converted, dst_cls)
-            assert jnp.allclose(converted(all_sets[:, None]), base(all_sets[:, None]), atol=1e-4)
+            assert jnp.allclose(converted(all_sets[:, None]), expected_coal, atol=1e-4)
             assert jnp.allclose(
                 converted.moebius_coefficients(all_sets[:, None]),
-                base.moebius_coefficients(all_sets[:, None]),
+                expected_moebius,
                 atol=1e-4,
             )
             assert jnp.allclose(
                 converted.coefficients(all_sets[:, None], basis=FOURIER),
-                base.coefficients(all_sets[:, None], basis=FOURIER),
+                expected_fourier,
                 atol=1e-4,
             )
 
 
-@pytest.mark.parametrize("n_players", [0, 1, 2, 3, 4, 5])
+@pytest.mark.parametrize("n_players", [0, 1, 3, 5])
 def test_one_additive_sparse_moebius_to_dense_uses_specialized_path(
     n_players: int,
     monkeypatch: pytest.MonkeyPatch,

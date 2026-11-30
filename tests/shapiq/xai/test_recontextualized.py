@@ -9,14 +9,17 @@ from shapiq.players import FinitePlayers
 from shapiq.value import VectorValue
 from shapiq.xai import RecontextualizedGame
 
-pytest.importorskip("sklearn")
-from sklearn.linear_model import LinearRegression, LogisticRegression
-
 COALITIONS = subset_patterns(3)
 RNG = np.random.default_rng(0)
 X_TRAIN = RNG.normal(size=(40, 3))
 Y_TRAIN = X_TRAIN @ np.array([1.0, -2.0, 0.5]) + X_TRAIN[:, 0] * X_TRAIN[:, 2]
 X_EXPLAIN = RNG.normal(size=(2, 3))
+
+
+@pytest.fixture(scope="module")
+def linear_models():
+    """Import scikit-learn linear models only when recontextualized tests execute."""
+    return pytest.importorskip("sklearn.linear_model")
 
 
 def recontextualized(model, x_train, y_train, x_explain):
@@ -38,25 +41,25 @@ def recontextualized(model, x_train, y_train, x_explain):
     return np.stack(values)  # (n_coalitions, n_rows, ...)
 
 
-def test_regression_values():
+def test_regression_values(linear_models):
     """Is every coalition's value the prediction of the model contextualized on its features?"""
-    model = LinearRegression()
+    model = linear_models.LinearRegression()
     game = RecontextualizedGame(
         model, FinitePlayers(3), X_EXPLAIN, X_TRAIN, (3,), y_background=Y_TRAIN
     )
     values = game(COALITIONS[:, None, :])
-    want = recontextualized(LinearRegression(), X_TRAIN, Y_TRAIN, X_EXPLAIN)
+    want = recontextualized(linear_models.LinearRegression(), X_TRAIN, Y_TRAIN, X_EXPLAIN)
     np.testing.assert_allclose(values, want, rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(values[0], np.mean(Y_TRAIN), rtol=1e-6)  # no features: the mean
     assert not hasattr(model, "coef_")  # the user's model is never fitted
 
 
-def test_classifier_and_dataframe():
+def test_classifier_and_dataframe(linear_models):
     """Do classifiers give vector values, and DataFrames keep their columns through selection?"""
     pd = pytest.importorskip("pandas")
     columns = ["a", "b", "c"]
     game = RecontextualizedGame(
-        LogisticRegression(),
+        linear_models.LogisticRegression(),
         FinitePlayers(3),
         pd.DataFrame(X_EXPLAIN, columns=columns),
         pd.DataFrame(X_TRAIN, columns=columns),
@@ -65,7 +68,9 @@ def test_classifier_and_dataframe():
     )
     values = game[1](COALITIONS)
     assert isinstance(values, VectorValue)
-    want = recontextualized(LogisticRegression(), X_TRAIN, Y_TRAIN > 0, X_EXPLAIN)[:, 1]
+    want = recontextualized(linear_models.LogisticRegression(), X_TRAIN, Y_TRAIN > 0, X_EXPLAIN)[
+        :, 1
+    ]
     np.testing.assert_allclose(values.values, want, rtol=1e-4, atol=1e-6)
     np.testing.assert_allclose(values.values[0], [np.mean(Y_TRAIN <= 0), np.mean(Y_TRAIN > 0)])
     # Coalitions in any order and with repeats give the values of their rows.

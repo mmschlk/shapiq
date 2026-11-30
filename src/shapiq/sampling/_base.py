@@ -267,20 +267,9 @@ class Border[SampleT: Sample[Any] = DenseSample, OwnerT: JaxLike[Any] = "Border[
         Each pass adds the smallest stratum that fills up and fits the room left in this step,
         then shares the units again; one pass per stratum suffices.
         """
-        sizes = _float_domains(self._domains)
-
-        def add_one(_: int | Int[jax.Array, ""], new: jax.Array) -> jax.Array:
-            taken = enumerated | new
-            rest = jnp.where(taken, 0.0, weights)
-            left = total[..., None] - jnp.sum(jnp.where(taken, sizes, 0.0), axis=-1, keepdims=True)
-            share = left * rest / jnp.sum(rest, axis=-1, keepdims=True)  # nan once all are taken
-            room = n_units - jnp.sum(jnp.where(new, sizes, 0.0), axis=-1, keepdims=True)
-            fills = (rest > 0) & (share >= sizes) & (sizes <= room)
-            smallest = jnp.argmin(jnp.where(fills, sizes, jnp.inf), axis=-1, keepdims=True)
-            first = jnp.arange(sizes.shape[-1]) == smallest
-            return new | (fills & first)
-
-        return jax.lax.fori_loop(0, len(sizes), add_one, jnp.zeros_like(enumerated))
+        return _border_enumerated(
+            self._domains, jnp.asarray(n_units, dtype=weights.dtype), total, weights, enumerated
+        )
 
 
 @typechecked
@@ -382,41 +371,13 @@ class WithReplacement[
         self, coalitions: Bool[jax.Array, "*batch n_draws n_players"]
     ) -> Float[jax.Array, "*batch n_draws"]:
         """Return ``log N_s - log E[M_s]`` of every coalition, with ``E[M_s]`` over all steps."""
-        return _log_weights(self._domains, self._stratum(coalitions), self.expected)
+        return _log_weights_with_replacement(self, coalitions)
 
     @override
     def sample(self, budget: int) -> tuple[SampleT, Self]:
         """Draw the units ``budget`` coalitions buy, each weighted by ``N_s / E[M_s]``."""
         n_units = self._units(budget)
-        domains = self._domains
-        shape = (*self.shape, len(domains))
-        next_keys, allocate_key, number_key = _split(self.keys, 3)
-        weights = jnp.broadcast_to(self._stratum_weights, shape)
-        expected_before = jnp.broadcast_to(self.expected, shape)
-        enumerated_before = jnp.broadcast_to(self.enumerated, shape)
-        # Strata enumerated now take all of their N_s units; the rest goes to the open strata.
-        total = jnp.sum(expected_before, axis=-1) + n_units
-        new = self._enumerated(n_units, total, weights, enumerated_before)
-        enumerated = enumerated_before | new
-        sizes = _float_domains(domains)
-        left = n_units - jnp.sum(jnp.where(new, sizes, 0.0), axis=-1)
-        open_weights = jnp.where(enumerated, 0.0, weights)
-        # Once every stratum is enumerated, further units are drawn from all of them again.
-        any_open = jnp.any(open_weights > 0, axis=-1, keepdims=True)
-        counts, expected = self._allocate(
-            allocate_key, left, jnp.where(any_open, open_weights, weights)
-        )
-        capped = jnp.asarray([min(n, 2**31 - 1) for n in domains], dtype=jnp.int32)
-        counts = jnp.where(new, capped, counts)
-        expected = expected_before + jnp.where(new, sizes, expected)
-        strata = _expand_counts(counts, n_units)  # (*batch, n_units), ascending
-        # Draw the coalitions' numbers within their strata, in order in the enumerated ones
-        numbers = self._numbers(number_key, strata)
-        in_new = jnp.take_along_axis(new, strata, axis=-1)[..., None]
-        numbers = jnp.where(in_new, _ranks(strata, numbers.shape[-1]), numbers)
-        log_weights = _log_weights(domains, strata, expected)
-        sample = self._make_sample(self._decode(numbers, strata), log_weights)
-        return sample, replace(self, keys=next_keys, expected=expected, enumerated=enumerated)
+        return cast("tuple[SampleT, Self]", _sample_with_replacement(self, n_units))
 
 
 @typechecked
@@ -546,8 +507,7 @@ class WithoutReplacement[
         self, coalitions: Bool[jax.Array, "*batch n_draws n_players"]
     ) -> Float[jax.Array, "*batch n_draws"]:
         """Return ``log N_s - log E[M_s]`` of every coalition, with ``E[M_s]`` at the cursor."""
-        _, expected = self._allocate(self.cursor)
-        return _log_weights(self._domains, self._stratum(coalitions), expected)
+        return _log_weights_without_replacement(self, coalitions)
 
     @override
     def sample(self, budget: int) -> tuple[SampleT, Self]:
@@ -563,27 +523,7 @@ class WithoutReplacement[
         if not isinstance(cursor, Tracer) and int(jnp.max(cursor)) + n_units > n_items:
             msg = f"Only {n_items - int(jnp.max(cursor))} units are left to draw."
             raise SamplingError(msg)
-        total = cursor + n_units
-        before, _ = self._allocate(cursor)
-        after, expected = self._allocate(total)
-        counts = after - before  # this step's units per stratum
-        strata = _expand_counts(counts, n_units)  # (*batch, n_units), ascending
-        # Continue every stratum's permutation where the previous steps stopped.
-        first = jnp.cumsum(counts, axis=-1) - counts  # each stratum's first unit in this step
-        positions = jnp.take_along_axis(before - first, strata, axis=-1) + jnp.arange(n_units)
-        width = n_words(max(domains))
-        bounds = jnp.asarray(np.stack([from_int(n, width) for n in domains]))[strata]
-        round_keys, round_seeds, offsets = self._permutations(width)
-        # Draw the next positions of the permutations, then shift them by the offset and wrap around N_s.
-        numbers = swap_or_not(
-            from_positions(positions, width), bounds, strata, round_keys, round_seeds
-        )  # (*batch, n_units, n_words)
-        # Required for true uniformity.
-        offset = jnp.take_along_axis(offsets, strata[..., None], axis=-2)
-        numbers = add_mod(numbers, offset, bounds)
-        log_weights = _log_weights(domains, strata, expected)
-        sample = self._make_sample(self._decode(numbers, strata), log_weights)
-        return sample, replace(self, cursor=total)
+        return cast("tuple[SampleT, Self]", _sample_without_replacement(self, n_units))
 
 
 # Designs: fill the stratum hooks.
@@ -746,9 +686,120 @@ def _ranks(
     return from_positions(units - first, width)
 
 
+@jax.jit(static_argnames=("domains",))
+def _border_enumerated(
+    domains: tuple[int, ...],
+    n_units: Float[jax.Array, ""],
+    total: Float[jax.Array, "*batch"],
+    weights: Float[jax.Array, "*batch n_strata"],
+    enumerated: Bool[jax.Array, "*batch n_strata"],
+) -> Bool[jax.Array, "*batch n_strata"]:
+    """Return the strata to enumerate in this step."""
+    sizes = _float_domains(domains)
+
+    def add_one(_: int | Int[jax.Array, ""], new: jax.Array) -> jax.Array:
+        taken = enumerated | new
+        rest = jnp.where(taken, 0.0, weights)
+        left = total[..., None] - jnp.sum(jnp.where(taken, sizes, 0.0), axis=-1, keepdims=True)
+        share = left * rest / jnp.sum(rest, axis=-1, keepdims=True)  # nan once all are taken
+        room = n_units - jnp.sum(jnp.where(new, sizes, 0.0), axis=-1, keepdims=True)
+        fills = (rest > 0) & (share >= sizes) & (sizes <= room)
+        smallest = jnp.argmin(jnp.where(fills, sizes, jnp.inf), axis=-1, keepdims=True)
+        first = jnp.arange(sizes.shape[-1]) == smallest
+        return new | (fills & first)
+
+    return jax.lax.fori_loop(0, len(sizes), add_one, jnp.zeros_like(enumerated))
+
+
+@jax.jit
+def _log_weights_with_replacement(
+    sampler: WithReplacement[Any, Any],
+    coalitions: Bool[jax.Array, "*batch n_draws n_players"],
+) -> Float[jax.Array, "*batch n_draws"]:
+    """Compute log weights for a ``WithReplacement`` sampler in a single compiled step."""
+    return _log_weights(sampler._domains, sampler._stratum(coalitions), sampler.expected)  # noqa: SLF001
+
+
+@jax.jit(static_argnames=("n_units",))
+def _sample_with_replacement[S: WithReplacement[Any, Any]](
+    sampler: S, n_units: int
+) -> tuple[Sample[Any], S]:
+    """Run one ``WithReplacement`` sampling step in a single compiled XLA executable."""
+    domains = sampler._domains  # noqa: SLF001
+    shape = (*sampler.shape, len(domains))
+    next_keys, allocate_key, number_key = _split(sampler.keys, 3)
+    weights = jnp.broadcast_to(sampler._stratum_weights, shape)  # noqa: SLF001
+    expected_before = jnp.broadcast_to(sampler.expected, shape)
+    enumerated_before = jnp.broadcast_to(sampler.enumerated, shape)
+    # Strata enumerated now take all of their N_s units; the rest goes to the open strata.
+    total = jnp.sum(expected_before, axis=-1) + n_units
+    new = sampler._enumerated(n_units, total, weights, enumerated_before)  # noqa: SLF001
+    enumerated = enumerated_before | new
+    sizes = _float_domains(domains)
+    left = n_units - jnp.sum(jnp.where(new, sizes, 0.0), axis=-1)
+    open_weights = jnp.where(enumerated, 0.0, weights)
+    # Once every stratum is enumerated, further units are drawn from all of them again.
+    any_open = jnp.any(open_weights > 0, axis=-1, keepdims=True)
+    counts, expected = sampler._allocate(  # noqa: SLF001
+        allocate_key, left, jnp.where(any_open, open_weights, weights)
+    )
+    capped = jnp.asarray([min(n, 2**31 - 1) for n in domains], dtype=jnp.int32)
+    counts = jnp.where(new, capped, counts)
+    expected = expected_before + jnp.where(new, sizes, expected)
+    strata = _expand_counts(counts, n_units)  # (*batch, n_units), ascending
+    # Draw the coalitions' numbers within their strata, in order in the enumerated ones
+    numbers = sampler._numbers(number_key, strata)  # noqa: SLF001
+    in_new = jnp.take_along_axis(new, strata, axis=-1)[..., None]
+    numbers = jnp.where(in_new, _ranks(strata, numbers.shape[-1]), numbers)
+    log_weights = _log_weights(domains, strata, expected)
+    sample = sampler._make_sample(sampler._decode(numbers, strata), log_weights)  # noqa: SLF001
+    return sample, replace(sampler, keys=next_keys, expected=expected, enumerated=enumerated)
+
+
+@jax.jit
+def _log_weights_without_replacement(
+    sampler: WithoutReplacement[Any, Any],
+    coalitions: Bool[jax.Array, "*batch n_draws n_players"],
+) -> Float[jax.Array, "*batch n_draws"]:
+    """Compute log weights for a ``WithoutReplacement`` sampler in a single compiled step."""
+    _, expected = sampler._allocate(sampler.cursor)  # noqa: SLF001
+    return _log_weights(sampler._domains, sampler._stratum(coalitions), expected)  # noqa: SLF001
+
+
+@jax.jit(static_argnames=("n_units",))
+def _sample_without_replacement[S: WithoutReplacement[Any, Any]](
+    sampler: S, n_units: int
+) -> tuple[Sample[Any], S]:
+    """Run one ``WithoutReplacement`` sampling step in a single compiled XLA executable."""
+    domains = sampler._domains  # noqa: SLF001
+    cursor = sampler.cursor
+    total = cursor + n_units
+    before, _ = sampler._allocate(cursor)  # noqa: SLF001
+    after, expected = sampler._allocate(total)  # noqa: SLF001
+    counts = after - before  # this step's units per stratum
+    strata = _expand_counts(counts, n_units)  # (*batch, n_units), ascending
+    # Continue every stratum's permutation where the previous steps stopped.
+    first = jnp.cumsum(counts, axis=-1) - counts  # each stratum's first unit in this step
+    positions = jnp.take_along_axis(before - first, strata, axis=-1) + jnp.arange(n_units)
+    width = n_words(max(domains))
+    bounds = jnp.asarray(np.stack([from_int(n, width) for n in domains]))[strata]
+    round_keys, round_seeds, offsets = sampler._permutations(width)  # noqa: SLF001
+    # Draw the next positions of the permutations, then shift them by the offset and wrap around N_s.
+    numbers = swap_or_not(
+        from_positions(positions, width), bounds, strata, round_keys, round_seeds
+    )  # (*batch, n_units, n_words)
+    # Required for true uniformity.
+    offset = jnp.take_along_axis(offsets, strata[..., None], axis=-2)
+    numbers = add_mod(numbers, offset, bounds)
+    log_weights = _log_weights(domains, strata, expected)
+    sample = sampler._make_sample(sampler._decode(numbers, strata), log_weights)  # noqa: SLF001
+    return sample, replace(sampler, cursor=total)
+
+
 _MAX_COUNT = 2**24  # float32 represents every count up to here exactly
 
 
+@jax.jit(static_argnames=("capacities",))
 def _huntington_hill(
     weights: Float[jax.Array, "#*batch n_strata"],
     capacities: tuple[int, ...],

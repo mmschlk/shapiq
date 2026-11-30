@@ -24,6 +24,16 @@ N_PLAYERS = 5
 TABLE = jax.random.normal(jax.random.key(0), (2**N_PLAYERS,))
 
 
+@jax.jit
+def _jit_identity(x):
+    return x
+
+
+@jax.jit(static_argnames=("n_players",))
+def _jit_dd_weight(idx, size, order, n_players):
+    return idx.discrete_derivative_weight(size, order, n_players)
+
+
 def _least_squares_fit(index: LeastSquaresIndex, table: np.ndarray) -> np.ndarray:
     """Fit v(S) ≈ b + sum of S's player values under the kernel; inf entries are constraints."""
     patterns = subset_patterns(N_PLAYERS)
@@ -81,7 +91,7 @@ def test_fixed_indices_preserve_constants_when_batched(index, constants):
 
     for rebuilt, shape in [
         (index.with_protected_values(index.protected_values()), ()),
-        (jax.jit(lambda x: x)(index), ()),
+        (_jit_identity(index), ()),
         (index[..., None, None], (1, 1)),
         (index.reshape(1, 1), (1, 1)),
         (jax_broadcast_to(index, (2, 3)), (2, 3)),
@@ -98,9 +108,7 @@ def test_fixed_indices_preserve_constants_when_batched(index, constants):
             assert getattr(rebuilt, name).shape == ()
             assert jnp.all(getattr(rebuilt, name) == value)
 
-        weights = jax.jit(
-            lambda idx: idx.discrete_derivative_weight(jnp.array(2), jnp.array(1), N_PLAYERS)
-        )(rebuilt)
+        weights = _jit_dd_weight(rebuilt, jnp.array(2), jnp.array(1), N_PLAYERS)
         assert weights.shape == shape
         assert jnp.allclose(
             weights, index.discrete_derivative_weight(jnp.array(2), jnp.array(1), N_PLAYERS)
@@ -113,7 +121,7 @@ def test_fixed_indices_preserve_constants_when_batched(index, constants):
 
     sizes = jnp.arange(3)
     assert jnp.allclose(
-        jax.jit(lambda idx: idx.discrete_derivative_weight(sizes, jnp.array(1), N_PLAYERS))(index),
+        _jit_dd_weight(index, sizes, jnp.array(1), N_PLAYERS),
         index.discrete_derivative_weight(sizes, jnp.array(1), N_PLAYERS),
     )
 
@@ -126,9 +134,7 @@ def test_alpha_beta_parameters_stay_compact():
     assert index.alpha.shape == (2, 1)
     assert index.beta.shape == (3,)
 
-    weights = jax.jit(
-        lambda idx: idx.discrete_derivative_weight(jnp.array(2), jnp.array(1), N_PLAYERS)
-    )(index)
+    weights = _jit_dd_weight(index, jnp.array(2), jnp.array(1), N_PLAYERS)
     assert weights.shape == (2, 3)
     for i in range(2):
         for j in range(3):

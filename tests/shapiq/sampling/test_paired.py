@@ -82,7 +82,7 @@ def test_border_samplers_enumerate_the_filled_sizes_once_and_stay_unbiased(cls):
 def test_paired_samplers_without_replacement_draw_every_pair_once_and_then_refuse(make, n_players):
     sampler = make(jax.random.split(jax.random.key(1), 2), n_players)
     samples = []
-    for budget in (2, 4, 6, 2**n_players - 12):
+    for budget in (2, 6, 2, 2**n_players - 10):
         sample, sampler = sampler.sample(budget)
         samples.append(sample)
     numbers = _numbers(np.concatenate([sample.coalitions for sample in samples], axis=-2))

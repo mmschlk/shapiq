@@ -25,6 +25,7 @@ def from_int(value: int, width: int) -> UInt32[np.ndarray, " width"]:
     return np.array([(value >> (_BITS * i)) & 0xFFFFFFFF for i in range(width)], dtype=np.uint32)
 
 
+@jax.jit(static_argnames=("width",))
 def from_positions(
     positions: Int[jax.Array, "*shape"], width: int
 ) -> UInt32[jax.Array, "*shape width"]:
@@ -68,6 +69,7 @@ def less(
     return _sub(a, b)[1]
 
 
+@jax.jit
 def add_mod(
     a: UInt32[jax.Array, "*shape width"],
     b: UInt32[jax.Array, "*shape width"],
@@ -106,6 +108,7 @@ def _mask(n_items: int, width: int) -> UInt32[np.ndarray, " width"]:
     return from_int((1 << (n_items - 1).bit_length()) - 1, width)
 
 
+@jax.jit
 def _reject_below(
     key: Key[jax.Array, ""],
     bound: UInt32[jax.Array, "*shape width"],
@@ -127,6 +130,7 @@ def _reject_below(
     return jax.lax.while_loop(lambda state: ~jnp.all(state[2]), redraw, start)[1]
 
 
+@jax.jit(static_argnames=("n_items", "shape"))
 def random_below(
     key: Key[jax.Array, ""], n_items: int, shape: tuple[int, ...]
 ) -> UInt32[jax.Array, "*shape width"]:
@@ -136,6 +140,7 @@ def random_below(
     return _reject_below(key, bound, jnp.asarray(_mask(n_items, width)))
 
 
+@jax.jit(static_argnames=("n_items", "width"))
 def random_below_each(
     key: Key[jax.Array, ""], n_items: tuple[int, ...], index: Int[jax.Array, "*shape"], width: int
 ) -> UInt32[jax.Array, "*shape width"]:
@@ -149,6 +154,7 @@ def random_below_each(
     return _reject_below(key, bounds, masks)
 
 
+@jax.jit
 def swap_or_not(
     x: UInt32[jax.Array, "*batch n_draws width"],
     n_items: UInt32[jax.Array, "#*batch #n_draws width"],
@@ -180,6 +186,7 @@ def swap_or_not(
     return jax.lax.fori_loop(0, round_keys.shape[-2], one_round, x)
 
 
+@jax.jit(static_argnames=("n_bits",))
 def bits(x: UInt32[jax.Array, "*shape width"], n_bits: int) -> Bool[jax.Array, "*shape {n_bits}"]:
     """Return the lowest ``n_bits`` bits of ``x``, lowest first: the coalition a bitmask encodes."""
     shifts = jnp.arange(_BITS, dtype=jnp.uint32)
@@ -187,6 +194,7 @@ def bits(x: UInt32[jax.Array, "*shape width"], n_bits: int) -> Bool[jax.Array, "
     return unpacked.reshape(*x.shape[:-1], -1)[..., :n_bits].astype(bool)
 
 
+@jax.jit(static_argnames=("n_players",))
 def colex_unrank(
     index: UInt32[jax.Array, "*shape width"], n_players: int, size: Int[jax.Array, "#*shape"]
 ) -> Bool[jax.Array, "*shape {n_players}"]:

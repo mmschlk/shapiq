@@ -40,7 +40,7 @@ def test_latest_log_weights_of_all_draws_sum_to_an_unbiased_estimate(make):
     n_runs = 2000
     sampler = make(jax.random.split(jax.random.key(0), n_runs))
     samples = []
-    for budget in (4, 10, 6, 20):
+    for budget in (6, 14, 6, 14):
         sample, sampler = sampler.sample(budget)
         # A step's own weights are the latest sampler's weights of its coalitions.
         np.testing.assert_allclose(sample.log_weights, sampler.log_weights(sample.coalitions))

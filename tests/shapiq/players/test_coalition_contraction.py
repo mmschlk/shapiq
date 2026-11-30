@@ -10,6 +10,27 @@ from shapiq.coalition.coalition import pack_bool_coalition, unpack_bool_coalitio
 from shapiq.players import FinitePlayers, finite
 
 
+@jax.jit
+def _jit_contract(players: FinitePlayers, coalition: jax.Array) -> jax.Array:
+    return players.contract_coalition(coalition)
+
+
+@jax.jit
+def _jit_expand_then_contract(players: FinitePlayers, coalition: jax.Array) -> jax.Array:
+    return players.contract_coalition(players.expand_coalition(coalition))
+
+
+@jax.jit
+def _jit_contract_then_expand(players: FinitePlayers, coalition: jax.Array) -> jax.Array:
+    return players.expand_coalition(players.contract_coalition(coalition))
+
+
+def _run_contract(players: FinitePlayers, coalition: jax.Array, *, compiled: bool) -> jax.Array:
+    if compiled:
+        return _jit_contract(players, coalition)
+    return players.contract_coalition(coalition)
+
+
 @pytest.mark.parametrize("packed", [False, True])
 @pytest.mark.parametrize("compiled", [False, True])
 def test_contraction_maps_latent_membership_to_sorted_local_positions(packed, compiled):
@@ -18,12 +39,7 @@ def test_contraction_maps_latent_membership_to_sorted_local_positions(packed, co
     if packed:
         coalition = pack_bool_coalition(coalition)
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    result = contract(players, coalition)
+    result = _run_contract(players, coalition, compiled=compiled)
     assert result.dtype == (jnp.uint8 if packed else jnp.bool_)
     assert players.is_valid(result)
     if packed:
@@ -56,12 +72,7 @@ def test_contraction_broadcasts_symmetrically(
     if packed:
         coalition = pack_bool_coalition(coalition)
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    result = contract(players, coalition)
+    result = _run_contract(players, coalition, compiled=compiled)
     expected = np.broadcast_to(np.array([True, False]), (*expected_batch, 2))
     if packed:
         expected = np.packbits(expected, axis=-1, bitorder="little")
@@ -87,12 +98,7 @@ def test_contraction_broadcasts_different_sets_and_selections_together(packed, c
         coalition = pack_bool_coalition(coalition)
         expected = np.packbits(expected, axis=-1, bitorder="little")
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    assert np.array_equal(contract(players, coalition), expected)
+    assert np.array_equal(_run_contract(players, coalition, compiled=compiled), expected)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -104,12 +110,7 @@ def test_grand_latent_coalition_contracts_to_each_remaining_grand_coalition(pack
     if packed:
         coalition = pack_bool_coalition(coalition)
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    result = contract(players, coalition)
+    result = _run_contract(players, coalition, compiled=compiled)
     if packed:
         result = unpack_bool_coalition(result, players.n_players)
     assert players.latent_n_players == 8
@@ -130,12 +131,7 @@ def test_contraction_crosses_byte_boundaries(packed, compiled, n_players):
         coalition = pack_bool_coalition(coalition)
         expected = np.packbits(expected, axis=-1, bitorder="little")
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    assert np.array_equal(contract(players, coalition), expected)
+    assert np.array_equal(_run_contract(players, coalition, compiled=compiled), expected)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -150,12 +146,7 @@ def test_contraction_repeats_duplicate_ids_for_every_latent_selection(packed, co
         coalition = pack_bool_coalition(coalition)
         expected = np.packbits(expected, axis=-1, bitorder="little")
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    assert np.array_equal(contract(players, coalition), expected)
+    assert np.array_equal(_run_contract(players, coalition, compiled=compiled), expected)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -165,12 +156,12 @@ def test_expansion_then_contraction_round_trips_unique_ids(packed, compiled):
     membership = jnp.arange(27).reshape((3, 9)) % 3 == 0
     coalition = pack_bool_coalition(membership) if packed else membership
 
-    def round_trip(p, c):
-        return p.contract_coalition(p.expand_coalition(c))
-
-    if compiled:
-        round_trip = jax.jit(round_trip)
-    assert np.array_equal(round_trip(players, coalition), coalition)
+    result = (
+        _jit_expand_then_contract(players, coalition)
+        if compiled
+        else players.contract_coalition(players.expand_coalition(coalition))
+    )
+    assert np.array_equal(result, coalition)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -186,12 +177,12 @@ def test_contraction_then_expansion_drops_unrepresented_latent_players(packed, c
         coalition = pack_bool_coalition(coalition)
         expected = np.packbits(expected, axis=-1, bitorder="little")
 
-    def round_trip(p, c):
-        return p.expand_coalition(p.contract_coalition(c))
-
-    if compiled:
-        round_trip = jax.jit(round_trip)
-    assert np.array_equal(round_trip(players, coalition), expected)
+    result = (
+        _jit_contract_then_expand(players, coalition)
+        if compiled
+        else players.expand_coalition(players.contract_coalition(coalition))
+    )
+    assert np.array_equal(result, expected)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -204,12 +195,12 @@ def test_expansion_then_contraction_merges_duplicate_local_selections(packed, co
         coalition = pack_bool_coalition(coalition)
         expected = np.packbits(expected, bitorder="little")
 
-    def round_trip(p, c):
-        return p.contract_coalition(p.expand_coalition(c))
-
-    if compiled:
-        round_trip = jax.jit(round_trip)
-    assert np.array_equal(round_trip(players, coalition), expected)
+    result = (
+        _jit_expand_then_contract(players, coalition)
+        if compiled
+        else players.contract_coalition(players.expand_coalition(coalition))
+    )
+    assert np.array_equal(result, expected)
 
 
 @pytest.mark.parametrize("compiled", [False, True])
@@ -219,12 +210,7 @@ def test_packed_contraction_ignores_input_padding_and_zeros_output_padding(
 ):
     players = FinitePlayers(jnp.array([0, 4, 8]), latent_n_players=13)
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    result = contract(players, jnp.array(coalition, dtype=jnp.uint8))
+    result = _run_contract(players, jnp.array(coalition, dtype=jnp.uint8), compiled=compiled)
     assert result.tolist() == expected
 
 
@@ -273,12 +259,7 @@ def test_contraction_supports_narrow_and_wide_ids(packed, compiled, dtype, last_
             coalition = pack_bool_coalition(coalition)
             expected = np.packbits(expected, bitorder="little")
 
-        def contract(p, c):
-            return p.contract_coalition(c)
-
-        if compiled:
-            contract = jax.jit(contract)
-        assert np.array_equal(contract(players, coalition), expected)
+        assert np.array_equal(_run_contract(players, coalition, compiled=compiled), expected)
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -303,12 +284,7 @@ def test_contraction_handles_empty_sets_and_batches(
     if packed:
         coalition = pack_bool_coalition(coalition)
 
-    def contract(p, c):
-        return p.contract_coalition(c)
-
-    if compiled:
-        contract = jax.jit(contract)
-    result = contract(players, coalition)
+    result = _run_contract(players, coalition, compiled=compiled)
     batch = jnp.broadcast_shapes(player_batch, coalition_batch)
     width = (n_players + 7) // 8 if packed else n_players
     assert result.shape == (*batch, width)

@@ -105,6 +105,7 @@ def _broadcast_basis_array(arr: jax.Array, target_batch: tuple[int, ...]) -> jax
 
 
 @register_dense_transform(CoalitionBasis, MoebiusBasis, required_functions=(jf.jax_subtract,))
+@jax.jit(static_argnames=("n_players",))
 def _dense_coalition_to_moebius[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -127,6 +128,7 @@ def _dense_coalition_to_moebius[V: JaxValue](
 
 
 @register_dense_transform(MoebiusBasis, CoalitionBasis, required_functions=(jf.jax_add,))
+@jax.jit(static_argnames=("n_players",))
 def _dense_moebius_to_coalition[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -153,6 +155,7 @@ def _dense_moebius_to_coalition[V: JaxValue](
     FourierBasis,
     required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_coalition_to_fourier[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -180,6 +183,7 @@ def _dense_coalition_to_fourier[V: JaxValue](
 @register_dense_transform(
     FourierBasis, CoalitionBasis, required_functions=(jf.jax_add, jf.jax_subtract)
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_fourier_to_coalition[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -206,6 +210,7 @@ def _dense_fourier_to_coalition[V: JaxValue](
     FourierBasis,
     required_functions=(jf.jax_add, jf.jax_multiply, jf.jax_negative),
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_moebius_to_fourier[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -232,6 +237,7 @@ def _dense_moebius_to_fourier[V: JaxValue](
 @register_dense_transform(
     FourierBasis, MoebiusBasis, required_functions=(jf.jax_add, jf.jax_multiply)
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_fourier_to_moebius[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -271,6 +277,7 @@ def _prepare_dense_wb[V: JaxValue](
     WeightedBanzhafBasis,
     required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_coalition_to_wb[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -304,6 +311,7 @@ def _dense_coalition_to_wb[V: JaxValue](
     CoalitionBasis,
     required_functions=(jf.jax_add, jf.jax_subtract, jf.jax_multiply),
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_wb_to_coalition[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -335,6 +343,7 @@ def _dense_wb_to_coalition[V: JaxValue](
 @register_dense_transform(
     MoebiusBasis, WeightedBanzhafBasis, required_functions=(jf.jax_add, jf.jax_multiply)
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_moebius_to_wb[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,
@@ -359,6 +368,7 @@ def _dense_moebius_to_wb[V: JaxValue](
 @register_dense_transform(
     WeightedBanzhafBasis, MoebiusBasis, required_functions=(jf.jax_subtract, jf.jax_multiply)
 )
+@jax.jit(static_argnames=("n_players",))
 def _dense_wb_to_moebius[V: JaxValue](
     table: Float[V, "*batch n_coalitions"],
     n_players: int,

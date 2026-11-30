@@ -93,6 +93,7 @@ def _check_dense_n_players(n_players: int) -> jnp.dtype:
     return index_dtype
 
 
+@jax.jit(static_argnames=("n_players",))
 def _scatter_basis_coefficients[V: JaxValue](
     values: Float[V, "*batch n_interactions"],
     interactions: Bool[jax.Array, "#*batch n_interactions {n_players}"],
@@ -148,6 +149,7 @@ def _scatter_basis_coefficients[V: JaxValue](
     )
 
 
+@jax.jit(static_argnames=("n_players",))
 def _additive_to_coalition_values[V: JaxValue](
     empty: Float[V, "*batch"],
     contributions: Float[V, "*batch {n_players}"],
@@ -163,6 +165,7 @@ def _additive_to_coalition_values[V: JaxValue](
     return cast("Float[V, '*batch n_coalitions']", table)
 
 
+@jax.jit(static_argnames=("dtype",))
 @typechecked
 def _exact_match_lookup(
     values: Float[JaxValue, "#*batch n_interactions"],
@@ -190,6 +193,7 @@ def _exact_match_lookup(
     return jf.jax_sum(matched, axis=-1, dtype=dtype)
 
 
+@jax.jit(static_argnames=("n_players", "dtype"))
 @typechecked
 def _moebius_contributions(
     values: Float[JaxValue, "*batch n_interactions"],
