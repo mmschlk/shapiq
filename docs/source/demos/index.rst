@@ -29,12 +29,12 @@ in the repository next to its page.
 
       :shapiq-demo-badge:`Start here`
 
-      **From Shapley values to the full model — layer by layer.** See how much of a real prediction
-      standard Shapley values capture, how pairwise and higher-order interactions close the gap, and
-      how differently GNNs, XGBoost, TabPFN, and SigLIP 2 behave inside.
+      **From first-order attributions to the full decomposition.** Explore the
+      expressivity–interpretability trade-off across GNNs, XGBoost, TabPFN, and SigLIP 2, and see
+      how faithfully each interaction order captures the underlying model.
 
-Deep-Dive Demos
----------------
+Model-Specific Demos
+--------------------
 
 .. grid:: 1 1 2 2
    :gutter: 3
@@ -47,7 +47,7 @@ Deep-Dive Demos
       :img-top: /_static/images/hero_fixlip_demo.png
       :img-alt: The FIxLIP demo: a giraffe drinking at a pond and its caption, with the regions and words that together raise CLIP's similarity the most.
 
-      How well do CLIP and SigLIP 2 match a photo and its caption — and why? Explore cross-modal
+      How well do CLIP and SigLIP 2 match a photo and its caption, and why? Explore cross-modal
       interactions between image regions and words on five COCO photos, explained with FIxLIP and
       approximated with ProxySHAP.
 
