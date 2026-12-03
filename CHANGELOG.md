@@ -2,7 +2,7 @@
 
 ## Development
 
-## v1.9.0 (2026-11-30)
+## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
 
@@ -28,6 +28,7 @@ Adds GraphSHAP-IQ in `shapiq.graph` for exact Shapley values and interactions of
 **These fixes change computed values.** Results from v1.8.0 and earlier for the affected settings should be recomputed.
 
 - fixes the `"CHII"` estimates of `SHAPIQ` and `SVARMIQ`, which were wrong even with a budget of all `2**n` coalitions. The Monte Carlo approximators weighted the discrete derivatives with `s / t`, the coefficient of the Moebius representation of the chaining interaction index, instead of its cardinal-index weight `s * (s + t - 1)! * (n - s - t)! / n!`. [#643](https://github.com/mmschlk/shapiq/pull/643)
+- fixes `SPEX` and `Sparse` with `index="k-SII"` aggregating the values twice. The `MoebiusConverter` already returned k-SII values, but they were labelled with the approximation index `"SII"` and aggregated to k-SII a second time. [#665](https://github.com/mmschlk/shapiq/pull/665)
 - fixes `BaselineImputer` with a baseline given directly (a vector or a single row) keeping an `empty_prediction` of `0`. The game was not centered, and explanations of `TabularExplainer` with such a baseline had a baseline value of `0`. [#646](https://github.com/mmschlk/shapiq/pull/646)
 - fixes `SPEX` and `Sparse` ignoring `random_state`. The sparse transform drew its random queries from numpy's global random state, so the same `random_state` gave different results. The global state is now seeded from `random_state` for the transform and restored afterwards, so seeded runs are reproducible but differ from earlier seeded runs. [#645](https://github.com/mmschlk/shapiq/pull/645)
 
