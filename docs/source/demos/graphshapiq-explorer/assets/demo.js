@@ -249,9 +249,9 @@
     about.innerHTML = '<div class="gsq-about-clip"><div class="gsq-about-card">' +
       '<button class="gsq-about-close" type="button" aria-label="Close">×</button>' +
       "<p><strong>What does the demo show?</strong></p>" +
-      "<p>A <strong>graph neural network</strong> (GNN) reads a molecule as a graph: atoms, linked by bonds. In each of its three layers, every atom gathers what its neighbours know. At the end, the GNN sums its atoms and answers one yes/no question, each question with a GNN of its own.</p>" +
-      "<p>To explain an answer, <code>shapiq</code> hides atoms in many combinations and watches the answer change. The atoms are the <strong>players</strong>: what each adds alone, and what groups add only together, their <strong>interactions</strong>.</p>" +
-      "<p>For a GNN these are computed <strong>exactly</strong>. With three layers, atoms more than six bonds apart never meet in the GNN. So for a larger molecule a fraction of all combinations suffices.</p></div></div>";
+      "<p>A <strong>graph neural network</strong> (GNN) reads a molecule as a graph of atoms linked by bonds. Across three message-passing layers, each atom gathers information from its neighbors; at the end, the GNN sums its atom embeddings and answers a yes/no question (one trained GNN per question).</p>" +
+      "<p>To explain a prediction, <code>shapiq</code> masks combinations of atoms and tracks how the output changes. The atoms are the <strong>players</strong>: we measure what each atom contributes on its own and what groups contribute only together (their <strong>interactions</strong>).</p>" +
+      "<p>GraphSHAP-IQ computes these interactions <strong>exactly</strong>. With three layers, atoms more than six bonds apart never share a receptive field, so larger molecules require only a fraction of all 2<sup>n</sup> combinations.</p></div></div>";
     const viewbar = h("div", "gsq-viewbar", views.node);
     ask.node.querySelector(".gsq-ask-pick").append(info);
     ask.card.remove(); // the question's card is the panel of the view Input

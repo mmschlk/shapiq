@@ -41,10 +41,10 @@ takes too long or needs too large a model to run with the docs, and it shows wha
       :img-top: /_static/images/hero_graphshapiq_explorer_demo.png
       :img-alt: The GraphSHAP-IQ explorer: 1,3-dinitrobenzene, each nitrogen joined to its oxygens by red bands, beside the strongest pairs of atoms.
 
-      Three graph neural networks, seven molecules, every molecule explained for every question:
-      Shapley values, interactions of up to four atoms, and the Möbius interactions of all orders,
-      exactly, with GraphSHAP-IQ, and why that does not take 2ⁿ evaluations. Build a molecule of
-      your own, and your browser explains it while you watch.
+      Explore exact Shapley values, higher-order interactions, and full Möbius decompositions for
+      seven molecules across three graph neural networks, and see why GraphSHAP-IQ avoids all 2ⁿ
+      model evaluations. Build your own molecule and watch your browser compute exact interactions
+      live.
 
 .. toctree::
    :hidden:

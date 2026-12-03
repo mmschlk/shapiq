@@ -160,6 +160,80 @@
   // The GNN of a question on a molecule whose `masked` atoms (a Set or a list) take the question's
   // baseline features: its log-odds, in the page (ShapiqGraph.predict, float64 on the float32 weights).
   const predict = (m, task, masked = []) => G.predict(data.symbols, m, task, masked instanceof Set ? masked : new Set(masked));
+  const decodeFloats = (base64) => {
+    const bin = atob(base64);
+    const buf = new ArrayBuffer(bin.length);
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Float32Array(buf);
+  };
+  const gnnSteps = (task) =>
+    task._traceSteps ||
+    (task._traceSteps = task.gnn.steps.map((s) => ({
+      shape: s.shape,
+      w: decodeFloats(s.w),
+      b: decodeFloats(s.b),
+      relu: s.relu,
+      gather: s.gather,
+      sum: s.sum,
+    })));
+  const gnnTraces = new Map();
+  // Exact forward pass on the unmasked molecule `m`, cached per molecule and task: returns input
+  // features `x` (n x 11), per-layer node embeddings `layers` ([h1, h2, h3], each n x 32), the
+  // summed 32-dim graph embedding `pooled`, and the exact `logOdds` and probability `p`.
+  function traceGNN(symbols, m, task) {
+    const key = `${m.id}/${task.id}`;
+    if (gnnTraces.has(key)) return gnnTraces.get(key);
+    const nb = G.neighbors(m);
+    const steps = gnnSteps(task);
+    const x0 = m.atoms.map((a) => {
+      const v = new Array(symbols.length).fill(0);
+      let e = symbols.indexOf(a[0]);
+      if (e < 0) e = symbols.length - 1;
+      v[e] = 1;
+      return v;
+    });
+    let cur = x0;
+    let dim = symbols.length;
+    const layers = [];
+    let pooled = null;
+    for (let idx = 0; idx < steps.length; idx++) {
+      const s = steps[idx];
+      if (idx > 0 && (s.gather || s.sum)) layers.push(cur);
+      const [out, inp] = s.shape;
+      if (s.gather) {
+        cur = cur.map((row_, k) => {
+          const r = row_.slice();
+          for (const j of nb[k]) {
+            const xj = cur[j];
+            for (let d = 0; d < dim; d++) r[d] += xj[d];
+          }
+          return r;
+        });
+      }
+      if (s.sum) {
+        const z = new Array(dim).fill(0);
+        for (const row_ of cur) for (let d = 0; d < dim; d++) z[d] += row_[d];
+        pooled = z;
+        cur = [z];
+      }
+      cur = cur.map((row_) => {
+        const o = new Array(out);
+        for (let r = 0; r < out; r++) {
+          let acc = s.b[r];
+          const at = r * inp;
+          for (let d = 0; d < inp; d++) acc += s.w[at + d] * row_[d];
+          o[r] = s.relu ? Math.max(0, acc) : acc;
+        }
+        return o;
+      });
+      dim = out;
+    }
+    const logOdds = cur[0][0];
+    const result = { x: x0, layers, pooled, logOdds, p: sig(logOdds) };
+    gnnTraces.set(key, result);
+    return result;
+  }
 
   // -- the motif: a molecule as shapiq's si_graph_plot draws it -------------------------------------
 
@@ -357,6 +431,39 @@
   // gsqf-blue, gsqf-round, gsqf-solid, gsqf-dashed (combine them)
   const legend = (items) =>
     add(el("p", "gsqf-legend"), ...items.map(([swatch, text]) => add(el("span"), el("i", `gsqf-swatch ${swatch}`), text)));
+  // a compact segmented toggle pill: options = [[value, label], ...]
+  const toggle = (options, active, onChange, ariaLabel) => {
+    const group = el("div", "gsqf-toggle");
+    group.setAttribute("role", "group");
+    if (ariaLabel) group.setAttribute("aria-label", ariaLabel);
+    const buttons = options.map(([value, label]) => {
+      const btn = el("button", "gsqf-toggle-btn", label);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(value === active));
+      btn.addEventListener("click", () => {
+        if (value === active) return;
+        active = value;
+        buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(options[i][0] === active)));
+        onChange(value);
+      });
+      return btn;
+    });
+    for (const type of ["touchstart", "touchmove"])
+      group.addEventListener(type, (event) => event.stopPropagation(), { passive: true });
+    return add(group, ...buttons);
+  };
+  // subtle inline pill shown when a small molecule's receptive fields cover all atoms
+  const indigoNudge = (n, hops, onChoose) => {
+    const wrap = el("div", "gsqf-nudge");
+    const btn = el(
+      "button",
+      "gsqf-nudge-btn",
+      `All ${n} atoms fit in ${hops} ${hops === 1 ? "hop" : "hops"}. View Indigo (20 atoms) →`,
+    );
+    btn.type = "button";
+    btn.addEventListener("click", () => onChoose("indigo"));
+    return add(wrap, btn);
+  };
 
   // A part that keeps the height of its highest form, so that nothing moves when the molecule or a
   // slider changes it. `forms` fill a probe of the part (a function each, given the empty probe);
@@ -504,100 +611,612 @@
   const FIGURES = {};
 
   // ===== figure: pipeline =====
-  // From a molecule to the log-odds: the receptive field of one atom (amber) grows by one bond per
-  // layer, with the atom's node features and its embedding after each layer as strips of their real
-  // values; then sum pooling and the linear output layer, which make the log-odds the bias plus one
-  // term per atom (tints). Data: compute/pipeline.py (per molecule and question).
+  // From a molecule to a prediction: Stage 1 traces one atom's expanding receptive field and live
+  // embedding vector across Input -> Layer 1 -> Layer 2 -> Layer 3 (click/tap or Enter/Space on
+  // any atom or matrix row to trace it); a visual connector links Layer 3's final embeddings into
+  // Stage 2, where the real n x 32 atom-embedding matrix passes through Sum pooling into a 32d
+  // graph embedding vector and a Linear readout maps it to the scalar log-odds and probability.
   FIGURES.pipeline = {
-    draw(layer, c) {
+    draw(layer, c, state = {}) {
       const { molecule: m, task } = c;
       const d = c.part?.[`${m.id}/${task.id}`];
       if (!d) return placeholder(layer, c, "pipeline");
       const n = m.atoms.length;
-      const focus = d.focus;
-      // bonds from the focus atom to every atom
-      const nb = G.neighbors(m);
-      const hops = Array(n).fill(Infinity);
-      hops[focus] = 0;
-      for (let todo = [focus]; todo.length; ) {
-        const k = todo.shift();
-        for (const j of nb[k])
-          if (hops[j] === Infinity) {
-            hops[j] = hops[k] + 1;
-            todo.push(j);
-          }
+      const dIn = data.symbols.length;
+      const dHid = 32;
+      const isProbe = layer.classList.contains("gsqf-probe");
+      const trace = traceGNN(data.symbols, m, task);
+      let focus = d.focus;
+      if (!isProbe) {
+        if (state.molId !== m.id || state.focus == null || state.focus < 0 || state.focus >= n) {
+          state.molId = m.id;
+          state.focus = d.focus;
+        }
+        focus = state.focus;
       }
-      const name = G.atomName(m, focus).toLowerCase();
-      // the molecule with the receptive field of `l` layers: an amber glow over its atoms (as the
-      // receptive-field figure of the page), the focus atom filled
-      const field = (l) => {
-        const art = molecule(m, { room: 84, cap: 16, dim: new Set(range(n).filter((k) => hops[k] <= l)), label: `${m.name}: the receptive field of the ${name} atom after ${l} layers` });
-        const { s, pos } = art.geom;
+
+      // BFS shortest-path bond distances from any focus atom
+      const nb = G.neighbors(m);
+      const computeHops = (src) => {
+        const dist = Array(n).fill(Infinity);
+        dist[src] = 0;
+        for (let todo = [src]; todo.length; ) {
+          const k = todo.shift();
+          for (const j of nb[k]) {
+            if (dist[j] === Infinity) {
+              dist[j] = dist[k] + 1;
+              todo.push(j);
+            }
+          }
+        }
+        return dist;
+      };
+
+      // Single-SVG crisp arrows (shaft + tip in the exact same coordinate system, centered on y = 6 or x = 6)
+      const hArrowSvg = (cls, width = 56, tipLen = 7.5, halfH = 3.5) => {
+        const y = 6;
+        const xEnd = width - 1.5;
+        const xBase = xEnd - tipLen;
+        const svg = svgEl("svg", {
+          class: cls,
+          viewBox: `0 0 ${width} 12`,
+          width: String(width),
+          height: "12",
+          "aria-hidden": "true",
+        });
+        svg.append(
+          svgEl("line", { class: "gsqf-pl-arrow-shaft", x1: "1.5", y1: String(y), x2: (xBase + 1.2).toFixed(1), y2: String(y) }),
+          svgEl("polygon", {
+            class: "gsqf-pl-arrow-tip",
+            points: `${xBase.toFixed(1)},${(y - halfH).toFixed(1)} ${xEnd.toFixed(1)},${y} ${xBase.toFixed(1)},${(y + halfH).toFixed(1)}`,
+          }),
+        );
+        return svg;
+      };
+
+      const vArrowSvg = (cls, height = 20, tipLen = 6.5, halfW = 3.4) => {
+        const x = 6;
+        const yEnd = height - 1;
+        const yBase = yEnd - tipLen;
+        const svg = svgEl("svg", {
+          class: cls,
+          viewBox: `0 0 12 ${height}`,
+          width: "12",
+          height: String(height),
+          "aria-hidden": "true",
+        });
+        svg.append(
+          svgEl("line", { class: "gsqf-pl-arrow-shaft", x1: String(x), y1: "1.5", x2: String(x), y2: (yBase + 1.2).toFixed(1) }),
+          svgEl("polygon", {
+            class: "gsqf-pl-arrow-tip",
+            points: `${(x - halfW).toFixed(1)},${yBase.toFixed(1)} ${x},${yEnd.toFixed(1)} ${(x + halfW).toFixed(1)},${yBase.toFixed(1)}`,
+          }),
+        );
+        return svg;
+      };
+
+      const fmtEntry = (v, digits) => {
+        const clean = Math.abs(v) < 0.5 * 10 ** -digits ? 0 : v;
+        return fmt(clean, digits);
+      };
+      const vecPreview = (values, isInput) =>
+        isInput
+          ? `[${values.slice(0, 4).map((v) => fmtEntry(v, 1)).join(", ")}, …]`
+          : `[${values.slice(0, 3).map((v) => fmtEntry(v, 2)).join(", ")}, …]`;
+
+      // Crisp vector barcode SVG:
+      //   mode === "onehot" : 0..1 baseline at bottom with subtle y=1 reference
+      //   mode === "relu"   : 0..+ baseline at bottom
+      //   mode === "signed" : -/0/+ centered zero baseline
+      const fillBarcode = (svgNode, values, { mode = "relu" } = {}) => {
+        const D = values.length;
+        const step = D <= 16 ? 10 : 4;
+        const pad = D <= 16 ? 1.3 : 0.6;
+        const W = D * step;
+        const H = 32;
+        svgNode.setAttribute("viewBox", `0 0 ${W} ${H}`);
+        const isSigned = mode === "signed";
+        const isOneHot = mode === "onehot";
+        const top = isOneHot ? 1 : Math.max(isSigned ? 0.25 : 0.5, largest(values));
+        const parts = [];
+        if (!isSigned) {
+          const base = 29;
+          const topY = 3;
+          const maxH = base - topY;
+          if (isOneHot) {
+            parts.push(svgEl("line", { class: "gsqf-pl-bar-ref", x1: 0, x2: W, y1: topY, y2: topY }));
+          }
+          parts.push(svgEl("line", { class: "gsqf-pl-bar-axis", x1: 0, x2: W, y1: base, y2: base }));
+          for (let k = 0; k < D; k++) {
+            const v = values[k];
+            const x = (k * step + pad).toFixed(1);
+            const bw = (step - 2 * pad).toFixed(1);
+            if (v <= 1e-6) {
+              parts.push(svgEl("rect", { class: "gsqf-pl-bar-zero", x, y: base - 1.8, width: bw, height: 1.8, rx: 0.4 }));
+            } else {
+              const mag = Math.min(1, v / top);
+              const bh = isOneHot ? mag * maxH : Math.max(2.6, Math.pow(mag, 0.78) * (maxH - 0.5));
+              parts.push(
+                svgEl("rect", {
+                  class: "gsqf-pl-bar-pos",
+                  x,
+                  y: (base - bh).toFixed(2),
+                  width: bw,
+                  height: bh.toFixed(2),
+                  rx: D <= 16 ? 1.1 : 0.6,
+                  "fill-opacity": (isOneHot ? 0.96 : 0.44 + 0.56 * mag).toFixed(2),
+                }),
+              );
+            }
+          }
+        } else {
+          const mid = 16;
+          const maxH = 13.2;
+          parts.push(svgEl("line", { class: "gsqf-pl-bar-axis", x1: 0, x2: W, y1: mid, y2: mid }));
+          for (let k = 0; k < D; k++) {
+            const v = values[k];
+            const x = (k * step + pad).toFixed(1);
+            const bw = (step - 2 * pad).toFixed(1);
+            const mag = Math.min(1, Math.abs(v) / top);
+            if (mag < 0.015) {
+              parts.push(svgEl("rect", { class: "gsqf-pl-bar-zero", x, y: mid - 0.85, width: bw, height: 1.7, rx: 0.4 }));
+            } else {
+              const bh = Math.max(2.0, Math.pow(mag, 0.72) * maxH);
+              const pos = v >= 0;
+              parts.push(
+                svgEl("rect", {
+                  class: pos ? "gsqf-pl-bar-pos" : "gsqf-pl-bar-neg",
+                  x,
+                  y: (pos ? mid - bh : mid).toFixed(2),
+                  width: bw,
+                  height: bh.toFixed(2),
+                  rx: 0.5,
+                  "fill-opacity": (pos ? 0.46 + 0.54 * mag : 0.44 + 0.52 * mag).toFixed(2),
+                }),
+              );
+            }
+          }
+        }
+        svgNode.replaceChildren(...parts);
+      };
+
+      // Annotated barcode widget with crisp HTML y-axis (0/1, 0/+, or +/0/−) and bottom x-axis (1 … D)
+      const makeBarcodeWidget = ({ mode, dimCount, xUnit }) => {
+        const yTicks =
+          mode === "onehot" ? ["1", "0"] : mode === "relu" ? ["+", "0"] : ["+", "0", "−"];
+        const yCol = el("div", `gsqf-pl-bc-y gsqf-pl-bc-y-${mode}`);
+        yCol.setAttribute("aria-hidden", "true");
+        for (const t of yTicks) yCol.append(el("span", "", t));
+
+        const svg = svgEl("svg", { class: "gsqf-pl-barcode", preserveAspectRatio: "none", "aria-hidden": "true" });
+        const plot = add(el("div", "gsqf-pl-bc-plot"), svg);
+
+        const xAxis = add(
+          el("div", "gsqf-pl-bc-x"),
+          el("div", "gsqf-pl-bc-xrule"),
+          add(
+            el("div", "gsqf-pl-bc-xlabels"),
+            el("span", "gsqf-pl-bc-xend", "1"),
+            el("span", "gsqf-pl-bc-xunit", xUnit),
+            el("span", "gsqf-pl-bc-xend", String(dimCount)),
+          ),
+        );
+        xAxis.setAttribute("aria-hidden", "true");
+
+        const corner = el("span", "gsqf-pl-bc-corner");
+        corner.setAttribute("aria-hidden", "true");
+        const node = add(el("div", "gsqf-pl-bc"), yCol, plot, corner, xAxis);
+        return { node, svg };
+      };
+
+      const focusBadgeText = el("span", "gsqf-pl-focus-name");
+      const focusDot = el("i", "gsqf-pl-dot");
+      focusDot.setAttribute("aria-hidden", "true");
+
+      // Real n x 32 embedding matrix rendered from trace.layers[2] (Stage 2, Step A)
+      const matValues = trace.layers[2];
+      const matTop = Math.max(0.15, largest(matValues.flat()));
+      const cw = 4;
+      const rh = 6;
+      const matW = dHid * cw;
+      const matH = n * rh;
+      const matSvg = svgEl("svg", {
+        class: "gsqf-pl-mat-svg",
+        viewBox: `0 0 ${matW} ${matH}`,
+        preserveAspectRatio: "none",
+        role: "group",
+        "aria-label": `${n} by ${dHid} matrix of final atom embeddings`,
+      });
+      const matRowGroups = [];
+      const matRowHits = [];
+      for (let r = 0; r < n; r++) {
+        const rowG = svgEl("g", { class: "gsqf-pl-mat-row" });
+        const y = r * rh;
+        const vals = matValues[r];
+        for (let col = 0; col < dHid; col++) {
+          const v = vals[col];
+          const mag = Math.min(1, Math.abs(v) / matTop);
+          const cellAttrs = {
+            x: (col * cw + 0.3).toFixed(2),
+            y: (y + 0.45).toFixed(2),
+            width: (cw - 0.6).toFixed(2),
+            height: (rh - 0.9).toFixed(2),
+            rx: "0.35",
+          };
+          if (mag < 0.025) {
+            cellAttrs.class = "gsqf-pl-mat-zero";
+          } else {
+            const pos = v >= 0;
+            cellAttrs.class = pos ? "gsqf-pl-bar-pos" : "gsqf-pl-bar-neg";
+            cellAttrs["fill-opacity"] = (pos ? 0.24 + 0.76 * Math.pow(mag, 0.72) : 0.24 + 0.7 * Math.pow(mag, 0.72)).toFixed(2);
+          }
+          rowG.append(svgEl("rect", cellAttrs));
+        }
+        matSvg.append(rowG);
+        matRowGroups.push(rowG);
+      }
+      const matFocusFrame = svgEl("rect", {
+        class: "gsqf-pl-mat-focus-rect",
+        x: "0.35",
+        y: "0.35",
+        width: (matW - 0.7).toFixed(2),
+        height: (rh - 0.7).toFixed(2),
+        rx: "0.6",
+      });
+      const matHoverFrame = svgEl("rect", {
+        class: "gsqf-pl-mat-hover-rect",
+        x: "0.35",
+        y: "0.35",
+        width: (matW - 0.7).toFixed(2),
+        height: (rh - 0.7).toFixed(2),
+        rx: "0.6",
+      });
+      matHoverFrame.style.display = "none";
+      matSvg.append(matHoverFrame, matFocusFrame);
+
+      // Left row indicator (e.g. "N7 ▸") dynamically positioned on the focused row
+      const matMarkerText = el("span", "gsqf-pl-mat-tag-text");
+      const matMarkerTip = svgEl("svg", {
+        class: "gsqf-pl-mat-tag-tip",
+        viewBox: "0 0 5 6",
+        width: "5",
+        height: "6",
+        "aria-hidden": "true",
+      });
+      matMarkerTip.append(svgEl("polygon", { points: "0,0.4 4.8,3 0,5.6" }));
+      const matMarker = add(el("span", "gsqf-pl-mat-tag"), matMarkerText, matMarkerTip);
+
+      let panels = [];
+      const setHovered = (idx, on) => {
+        for (const p of panels) p.atomNodes[idx]?.classList.toggle("gsqf-pl-hover", on);
+        if (on && idx !== focus) {
+          matHoverFrame.setAttribute("y", (idx * rh + 0.35).toFixed(2));
+          matHoverFrame.style.display = "";
+        } else {
+          matHoverFrame.style.display = "none";
+        }
+        matRowGroups[idx]?.classList.toggle("gsqf-pl-mat-row-hover", on);
+      };
+
+      const applyFocus = (active) => {
+        const hops = computeHops(active);
+        const atomWord = G.atomName(m, active).toLowerCase();
+        const activeLabel = `${atomWord} ${active + 1}`;
+        const shortTag = `${m.atoms[active][0]}${active + 1}`;
+        focusBadgeText.textContent = activeLabel;
+        matMarkerText.textContent = shortTag;
+        matMarker.style.top = `${(((active + 0.5) / n) * 100).toFixed(2)}%`;
+        matFocusFrame.setAttribute("y", (active * rh + 0.35).toFixed(2));
+        matHoverFrame.style.display = "none";
+        matRowGroups.forEach((rowG, r) => rowG.classList.toggle("gsqf-pl-mat-row-active", r === active));
+        matRowHits.forEach((hit, r) => hit.setAttribute("aria-pressed", String(r === active)));
+
+        const vecs = [trace.x[active], trace.layers[0][active], trace.layers[1][active], trace.layers[2][active]];
+        const modes = ["onehot", "relu", "relu", "signed"];
+        for (const p of panels) {
+          const { l, art, glow, bondGroups, atomNodes, hits, countEl, barcodeSvg, numsEl } = p;
+          const { s, pos } = art.geom;
+          const glowParts = [];
+          let count = 0;
+          for (let k = 0; k < n; k++) {
+            if (hops[k] <= l) {
+              count += 1;
+              glowParts.push(svgEl("circle", { cx: pos[k][0].toFixed(2), cy: pos[k][1].toFixed(2), r: (0.56 * s).toFixed(2) }));
+            }
+          }
+          for (const [i, j] of m.bonds) {
+            if (hops[i] <= l && hops[j] <= l) {
+              glowParts.push(
+                svgEl("line", {
+                  x1: pos[i][0].toFixed(2),
+                  y1: pos[i][1].toFixed(2),
+                  x2: pos[j][0].toFixed(2),
+                  y2: pos[j][1].toFixed(2),
+                  "stroke-width": (0.7 * s).toFixed(2),
+                }),
+              );
+            }
+          }
+          glow.replaceChildren(...glowParts);
+          for (const bg of bondGroups) {
+            const outside = !(hops[bg.i] <= l && hops[bg.j] <= l);
+            for (const line of bg.lines) line.classList.toggle("gsqf-faded", outside);
+          }
+          atomNodes.forEach((node, k) => {
+            const inField = hops[k] <= l;
+            node.classList.toggle("gsqf-faded", !inField);
+            node.classList.toggle("gsqf-pl-source", k === active);
+            node.classList.toggle("gsqf-pl-in", k !== active && inField);
+          });
+          hits.forEach((hit, k) => hit.setAttribute("aria-pressed", String(k === active)));
+          const countText = l > 0 && count === n ? `all ${n} atoms` : `${count} ${count === 1 ? "atom" : "atoms"}`;
+          countEl.textContent = countText;
+          fillBarcode(barcodeSvg, vecs[l], { mode: modes[l] });
+          numsEl.textContent = vecPreview(vecs[l], l === 0);
+          const stepLabel = l === 0 ? "at input" : `after ${l} ${l === 1 ? "layer" : "layers"}`;
+          art.setAttribute("aria-label", `${m.name}: receptive field of ${activeLabel} ${stepLabel} (${countText})`);
+        }
+      };
+
+      const selectFocus = (idx) => {
+        if (idx === focus) return;
+        focus = idx;
+        if (!isProbe) {
+          state.molId = m.id;
+          state.focus = idx;
+        }
+        applyFocus(focus);
+      };
+
+      // Interactive row hits on the n x 32 matrix (syncs hover and click with top molecule panels)
+      if (!isProbe) {
+        for (let r = 0; r < n; r++) {
+          const hit = svgEl("rect", {
+            class: "gsqf-pl-mat-hit",
+            x: "0",
+            y: String(r * rh),
+            width: String(matW),
+            height: String(rh),
+            role: "button",
+            tabindex: "0",
+            "aria-pressed": "false",
+            "aria-label": `Trace ${G.atomName(m, r).toLowerCase()} (atom ${r + 1}, row ${r + 1} of ${n})`,
+          });
+          hit.addEventListener("click", (event) => {
+            event.stopPropagation();
+            selectFocus(r);
+          });
+          hit.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              selectFocus(r);
+            }
+          });
+          hit.addEventListener("pointerenter", () => setHovered(r, true));
+          hit.addEventListener("pointerleave", () => setHovered(r, false));
+          matSvg.append(hit);
+          matRowHits.push(hit);
+        }
+      }
+
+      const STEP_SPECS = [
+        { title: "Input", mode: "onehot", dimCount: dIn, dimBadge: `${dIn}d`, xUnit: "elem dims" },
+        { title: "Layer 1", mode: "relu", dimCount: dHid, dimBadge: `${dHid}d`, xUnit: "dims" },
+        { title: "Layer 2", mode: "relu", dimCount: dHid, dimBadge: `${dHid}d`, xUnit: "dims" },
+        { title: "Layer 3", mode: "signed", dimCount: dHid, dimBadge: `${dHid}d`, xUnit: "dims" },
+      ];
+      panels = STEP_SPECS.map((spec, l) => {
+        const art = molecule(m, { room: 84, cap: 16, label: "" });
+        art.classList.add("gsqf-pl-interactive");
         const glow = svgEl("g", { class: "gsqf-pl-glow" });
-        for (let k = 0; k < n; k++) if (hops[k] <= l) glow.append(svgEl("circle", { cx: pos[k][0], cy: pos[k][1], r: (0.56 * s).toFixed(2) }));
-        for (const [i, j] of m.bonds)
-          if (hops[i] <= l && hops[j] <= l) glow.append(svgEl("line", { x1: pos[i][0], y1: pos[i][1], x2: pos[j][0], y2: pos[j][1], "stroke-width": (0.7 * s).toFixed(2) }));
         art.layers.truth.append(glow);
-        // the bonds outside the field step back with their atoms (skeleton draws one line per bond
-        // order, in the order of the bonds)
-        const lines = [...art.layers.bonds.children];
+        // map each bond to its SVG line elements (1, 2, or 3 lines by bond order)
+        const rawLines = [...art.layers.bonds.children];
+        const bondGroups = [];
         let at = 0;
         for (const [i, j, order] of m.bonds) {
           const count = order >= 3 ? 3 : order === 2 ? 2 : 1;
-          if (!(hops[i] <= l && hops[j] <= l)) for (let t = 0; t < count; t++) lines[at + t]?.classList.add("gsqf-faded");
+          bondGroups.push({ i, j, lines: rawLines.slice(at, at + count) });
           at += count;
         }
-        [...art.layers.atoms.children].forEach((atom, k) => {
-          if (k === focus) atom.classList.add("gsqf-pl-source");
-          else if (hops[k] <= l) atom.classList.add("gsqf-pl-in");
-        });
-        return art;
-      };
-      // a vector as a strip of cells, the darker the larger the value's magnitude
-      const strip = (values) => {
-        const top = largest(values);
-        const node = svgEl("svg", { class: "gsqf-pl-strip", viewBox: `0 0 ${values.length} 1`, preserveAspectRatio: "none", "aria-hidden": "true" });
-        values.forEach((v, k) => node.append(svgEl("rect", { x: k + 0.06, y: 0, width: 0.88, height: 1, "fill-opacity": (0.06 + 0.94 * (Math.abs(v) / top)).toFixed(3) })));
-        return node;
-      };
-      // h_i^(l) in the notation of the text
-      const symbol = (letter, l, count) => {
-        const node = el("p", "gsqf-pl-symbol");
-        add(node, el("i", "", letter), el("sub", "", "i"));
-        if (l) node.append(el("sup", "", `(${l})`));
-        node.append(document.createTextNode(` · ${count} values`));
-        return node;
-      };
-      const steps = [
-        panel("Input", field(0), strip(d.x), symbol("x", 0, d.x.length)),
-        ...d.h.map((h, l) => panel(`Layer ${l + 1}`, field(l + 1), strip(h), symbol("h", l + 1, h.length))),
-      ];
-      // the readout: each atom's term of the log-odds as a tint, the focus atom framed
-      const terms = Object.fromEntries(d.terms.map((v, k) => [k, v]));
-      const art = molecule(m, { tints: terms, framed: new Set([focus]), label: `${m.name}: the term of each atom in the log-odds` });
-      const total = sum(d.terms);
-      const line = (label, value, className = "") => add(el("p", className), add(el("span"), ...(typeof label === "string" ? [label] : label)), el("strong", "", value));
-      const pct = (p) => (p > 0.999 ? ">99.9%" : p < 0.001 ? "<0.1%" : `${(100 * p).toFixed(1)}%`);
-      const sums = add(
-        el("div", "gsqf-pl-sum"),
-        line([el("i", "gsqf-pl-key"), `term of the ${name} atom`], signed(d.terms[focus])),
-        line(`sum of all ${n} atom terms`, signed(total)),
-        line("bias of the output layer", signed(d.bias)),
-        line(`log-odds of “${task.yes}”`, signed(d.logOdds), `gsqf-pl-total ${d.logOdds >= 0 ? "gsqf-up" : "gsqf-down"}`),
-        line("probability", pct(d.p)),
-      );
-      layer.append(
-        add(el("div", "gsqf-pl-steps"), ...steps),
+        const atomNodes = [...art.layers.atoms.children];
+        const { s, pos } = art.geom;
+        const hits = [];
+        if (!isProbe) {
+          m.atoms.forEach((_, idx) => {
+            const [x, y] = pos[idx];
+            const hit = svgEl("circle", {
+              class: "gsqf-pl-hit",
+              cx: x.toFixed(2),
+              cy: y.toFixed(2),
+              r: (0.48 * s).toFixed(2),
+              role: "button",
+              tabindex: "0",
+              "aria-pressed": "false",
+              "aria-label": `Trace ${G.atomName(m, idx).toLowerCase()} (atom ${idx + 1})`,
+            });
+            hit.addEventListener("click", (event) => {
+              event.stopPropagation();
+              selectFocus(idx);
+            });
+            hit.addEventListener("keydown", (event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                selectFocus(idx);
+              }
+            });
+            hit.addEventListener("pointerenter", () => setHovered(idx, true));
+            hit.addEventListener("pointerleave", () => setHovered(idx, false));
+            art.layers.over.append(hit);
+            hits.push(hit);
+          });
+        }
+        const hopsLabel = l === 0 ? "0 hops" : l === 1 ? "1 hop" : `${l} hops`;
+        const countEl = el("strong", "gsqf-pl-count");
+        const meta = add(
+          el("p", "gsqf-pl-meta"),
+          el("span", "gsqf-pl-hops", hopsLabel),
+          el("span", "gsqf-pl-sep", "·"),
+          countEl,
+        );
+        const cardHead = add(
+          el("div", "gsqf-pl-card-head"),
+          el("p", "gsqf-title", spec.title),
+          el("span", `gsqf-pl-dim${l === 0 ? " gsqf-pl-dim-in" : ""}`, spec.dimBadge),
+        );
+        const bc = makeBarcodeWidget({ mode: spec.mode, dimCount: spec.dimCount, xUnit: spec.xUnit });
+        const numsEl = el("code", "gsqf-pl-nums");
+        const vecBox = add(el("div", "gsqf-pl-vec"), bc.node, numsEl);
+        const card = add(
+          el("div", "gsqf-pl-card"),
+          cardHead,
+          add(el("div", "gsqf-pl-art"), art),
+          meta,
+          vecBox,
+        );
+        return { l, art, glow, bondGroups, atomNodes, hits, countEl, barcodeSvg: bc.svg, numsEl, card };
+      });
+
+      applyFocus(focus);
+
+      const head = add(
+        el("div", "gsqf-pl-head"),
         add(
-          el("div", "gsqf-pl-readout"),
-          el("p", "gsqf-title", "Sum pooling and linear output layer"),
-          add(
-            el("div", "gsqf-pl-out"),
-            add(el("div", "gsqf-pl-art"), art),
-            add(el("div", "gsqf-pl-right"), sums, legend([["gsqf-red gsqf-round", "term raises the log-odds"], ["gsqf-blue gsqf-round", "lowers them"]])),
-          ),
+          el("div", "gsqf-pl-head-left"),
+          el("span", "gsqf-pl-stage", "Message passing"),
+          add(el("span", "gsqf-pl-focus-pill"), focusDot, focusBadgeText),
+        ),
+        el("span", "gsqf-pl-hint", "Click any atom or matrix row to trace it"),
+      );
+
+      const stepsWrap = el("div", "gsqf-pl-steps");
+      panels.forEach((p, idx) => {
+        if (idx > 0) stepsWrap.append(add(el("span", "gsqf-pl-arrow"), hArrowSvg("gsqf-pl-step-svg", 14, 5.2, 3.0)));
+        stepsWrap.append(p.card);
+      });
+
+      // Physical connector from Layer 3's final embeddings into Stage 2's n x 32 embedding matrix
+      const bridgeSvg = svgEl("svg", { class: "gsqf-pl-bridge-svg", "aria-hidden": "true" });
+      const bridgeLabel = el("span", "gsqf-pl-bridge-label", `final embeddings of all ${n} atoms`);
+      const bridgeWide = add(el("div", "gsqf-pl-bridge-wide"), bridgeSvg, bridgeLabel);
+      const bridgeNarrow = add(
+        el("div", "gsqf-pl-bridge-narrow"),
+        vArrowSvg("gsqf-pl-bridge-down", 18, 5.8, 3.2),
+        el("span", "", `final embeddings of all ${n} atoms`),
+      );
+      const bridge = add(el("div", "gsqf-pl-bridge"), bridgeWide, bridgeNarrow);
+      bridge.setAttribute("aria-hidden", "true");
+
+      // Stage 2: Tensor shape progression (n x 32 matrix -> 32 vector -> 1 scalar)
+      const pct = (p) => (p > 0.999 ? ">99.9%" : p < 0.001 ? "<0.1%" : `${(100 * p).toFixed(1)}%`);
+      const tone = trace.logOdds >= 0 ? "gsqf-up" : "gsqf-down";
+
+      const shapePill = (dims, kind) =>
+        add(el("span", "gsqf-pl-shape"), el("code", "gsqf-pl-shape-dims", dims), document.createTextNode(` ${kind}`));
+
+      // Step A: Real n x 32 embedding matrix with brackets, left n-atoms label, focused-row tag, and 32-dims axis
+      const matYLabel = el("span", "gsqf-pl-mat-ylabel", `${n} atoms`);
+      matYLabel.setAttribute("aria-hidden", "true");
+      const matTagRail = add(el("div", "gsqf-pl-mat-rail"), matMarker);
+      matTagRail.setAttribute("aria-hidden", "true");
+      const matFrame = add(el("div", "gsqf-pl-mat-frame"), matSvg);
+      const matXAxis = add(
+        el("div", "gsqf-pl-mat-x"),
+        el("div", "gsqf-pl-bc-xrule"),
+        el("span", "gsqf-pl-mat-xlabel", `${dHid} dims`),
+      );
+      matXAxis.setAttribute("aria-hidden", "true");
+      const matSpacers = [el("span", "gsqf-pl-mat-sp"), el("span", "gsqf-pl-mat-sp")];
+      matSpacers.forEach((sp) => sp.setAttribute("aria-hidden", "true"));
+      const matBlock = add(
+        el("div", "gsqf-pl-mat"),
+        matYLabel,
+        matTagRail,
+        matFrame,
+        matSpacers[0],
+        matSpacers[1],
+        matXAxis,
+      );
+      const stepA = add(
+        el("div", "gsqf-pl-vec-box gsqf-pl-mat-box"),
+        add(el("div", "gsqf-pl-box-head"), el("strong", "gsqf-pl-box-title", "Atom embeddings"), shapePill(`${n} × ${dHid}`, "matrix")),
+        matBlock,
+      );
+
+      // Operator connector helper: single crisp inline SVG (horizontal on desktop, vertical downward on mobile)
+      const opStep = (label, subtitleNodes) => {
+        const sub = el("span", "gsqf-pl-op-sub");
+        sub.append(...(Array.isArray(subtitleNodes) ? subtitleNodes : [document.createTextNode(subtitleNodes)]));
+        const hSvg = hArrowSvg("gsqf-pl-op-svg gsqf-pl-op-svg-h", 54, 7.5, 3.6);
+        const vSvg = vArrowSvg("gsqf-pl-op-svg gsqf-pl-op-svg-v", 22, 6.2, 3.4);
+        return add(el("div", "gsqf-pl-op-step"), el("span", "gsqf-pl-op-label", label), hSvg, vSvg, sub);
+      };
+
+      // Step B: Pooled 32-dim signed graph embedding barcode + numeric preview
+      const pooledBc = makeBarcodeWidget({ mode: "signed", dimCount: dHid, xUnit: "dims" });
+      fillBarcode(pooledBc.svg, trace.pooled, { mode: "signed" });
+      const stepB = add(
+        el("div", "gsqf-pl-vec-box gsqf-pl-pool-box"),
+        add(el("div", "gsqf-pl-box-head"), el("strong", "gsqf-pl-box-title", "Graph embedding"), shapePill(String(dHid), "vector")),
+        add(el("div", "gsqf-pl-pool-bar"), pooledBc.node),
+        el("code", "gsqf-pl-nums gsqf-pl-pool-nums", vecPreview(trace.pooled, false)),
+      );
+
+      // Step C: Prediction scalar box
+      const predBody = add(
+        el("div", "gsqf-pl-pred-body"),
+        el("span", "gsqf-pl-pred-label", "log-odds"),
+        el("strong", "gsqf-pl-pred-score", signed(trace.logOdds)),
+        el("span", "gsqf-pl-pred-prob", `${pct(trace.p)} ${task.yes}`),
+      );
+      const pred = add(
+        el("div", `gsqf-pl-vec-box gsqf-pl-pred ${tone}`),
+        add(el("div", "gsqf-pl-box-head"), el("strong", "gsqf-pl-box-title", "Prediction"), shapePill("1", "scalar")),
+        predBody,
+      );
+
+      const readout = add(
+        el("div", "gsqf-pl-readout"),
+        add(
+          el("div", "gsqf-pl-flow"),
+          stepA,
+          opStep("Sum pooling", `sum over ${n} atoms`),
+          stepB,
+          opStep("Linear readout", rich("*w* · *h* + *b*")),
+          pred,
+        ),
+        el(
+          "p",
+          "gsqf-pl-note",
+          `Each atom’s 32-value embedding blends everything within 3 bonds. Sum pooling adds all ${n} rows into one graph embedding, and a linear layer maps it to the log-odds.`,
         ),
       );
+
+      layer.append(head, stepsWrap, bridge, readout);
+
+      // Align the desktop S-connector directly from Layer 3's bottom center to Step A's top center
+      const layerRect = layer.getBoundingClientRect();
+      const l3Rect = panels[3].card.getBoundingClientRect();
+      const stepARect = stepA.getBoundingClientRect();
+      const W = Math.max(200, layerRect.width || c.width || 600);
+      const H = 38;
+      const x1 = l3Rect.width ? l3Rect.left + l3Rect.width / 2 - layerRect.left : W * 0.885;
+      const x2 = stepARect.width ? stepARect.left + stepARect.width / 2 - layerRect.left : W * 0.16;
+      const ym = 17;
+      const rad = Math.min(9, Math.abs(x1 - x2) / 4);
+      bridgeSvg.setAttribute("viewBox", `0 0 ${W.toFixed(1)} ${H}`);
+      const dPath =
+        x1 > x2 + 20
+          ? `M ${x1.toFixed(1)} 0 L ${x1.toFixed(1)} ${(ym - rad).toFixed(1)} Q ${x1.toFixed(1)} ${ym} ${(x1 - rad).toFixed(1)} ${ym} L ${(x2 + rad).toFixed(1)} ${ym} Q ${x2.toFixed(1)} ${ym} ${x2.toFixed(1)} ${(ym + rad).toFixed(1)} L ${x2.toFixed(1)} ${H - 6}`
+          : `M ${x2.toFixed(1)} 0 L ${x2.toFixed(1)} ${H - 6}`;
+      bridgeSvg.replaceChildren(
+        svgEl("path", { class: "gsqf-pl-bridge-path", d: dPath }),
+        svgEl("polygon", {
+          class: "gsqf-pl-bridge-tip",
+          points: `${(x2 - 4).toFixed(1)},${H - 7} ${(x2 + 4).toFixed(1)},${H - 7} ${x2.toFixed(1)},${H - 0.5}`,
+        }),
+      );
+      bridgeLabel.style.left = `${(((x1 + x2) / 2 / W) * 100).toFixed(2)}%`;
     },
   };
   // ===== end: pipeline =====
@@ -632,10 +1251,10 @@
       }
       const { alone, random } = d;
       const groups = [
-        ["All other atoms masked", alone, ["MI of the pair", d.moebius]],
-        [`Random maskings of the other atoms (mean of ${d.samples})`, random, ["2-SII of the pair", d.sii]],
+        ["All other atoms masked", alone, "Surplus", ["GraphSHAP-IQ (exact)", d.moebius]],
+        [`Random maskings of the other atoms (mean of ${d.samples})`, random, "Avg. surplus", ["GraphSHAP-IQ (exact)", d.sii]],
       ];
-      const all = groups.flatMap(([, g, [, v]]) => [g.i, g.j, g.both, g.interaction, v]);
+      const all = groups.flatMap(([, g, , [, v]]) => [g.i, g.j, g.both, g.interaction, v]);
       const step = stepOf(Math.min(0, ...all), Math.max(0, ...all));
       const low = Math.floor(Math.min(0, ...all) / step - 1e-9) * step;
       const high = Math.ceil(Math.max(0, ...all) / step - 1e-9) * step;
@@ -654,12 +1273,12 @@
         const number = el("span", `gsqf-nt-number${kind === "sign" ? (value >= 0 ? " gsqf-up" : " gsqf-down") : ""}`, signed(value));
         add(bars, add(el("span", "gsqf-nt-label"), ...rich(label)), add(track, fill, origin), number);
       };
-      for (const [title, g, [name, value]] of groups) {
+      for (const [title, g, surplusLabel, [name, value]] of groups) {
         bars.append(el("p", "gsqf-nt-group", title));
         bar("Atom *i* added", g.i, "gray");
         bar("Atom *j* added", g.j, "gray");
         bar("Both added", g.both, "ink");
-        bar("Interaction", g.interaction, "sign");
+        bar(surplusLabel, g.interaction, "sign");
         bar(name, value, "amber");
       }
       // the axis under the bars: ticks of the log-odds
@@ -692,27 +1311,110 @@
   // ===== end: nitro =====
 
   // ===== figure: maskings =====
-  // Four maskings of the graph game: all atoms, no atoms, a substructure masked (amber frames), a
-  // random masking, each with the GNN's probability and log-odds. Masked atoms are gray: they take
-  // the baseline. Data: compute/maskings.py (the substructure of every molecule is chosen there).
+  // Four maskings of the graph game: all atoms, all masked, a substructure masked (amber frames),
+  // and a live interactive card ("Try masking", initialized to the random masking) where clicking
+  // or pressing Enter/Space on any atom toggles its mask and recomputes the GNN prediction live.
+  // Data: compute/maskings.py (the substructure of every molecule is chosen there).
   FIGURES.maskings = {
-    draw(layer, c) {
+    draw(layer, c, state) {
       const { molecule: m, task } = c;
       const rows = c.part?.[`${m.id}/${task.id}`];
       if (!rows) return placeholder(layer, c, "maskings");
       const pct = (p) => (p > 0.999 ? ">99.9%" : p < 0.001 ? "<0.1%" : `${(100 * p).toFixed(1)}%`);
+      const key = `${m.id}/${task.id}`;
+      const isProbe = layer.classList.contains("gsqf-probe");
       const panels = rows.map((row, k) => {
-        const masked = new Set(row.masked);
-        const art = molecule(m, { room: 84, cap: 16, masked, framed: k === 2 ? masked : null, label: `${m.name}: ${row.title.toLowerCase()}` });
-        return panel(
-          row.title,
-          add(el("div", "gsqf-ms-art"), art),
-          add(
-            el("div", "gsqf-ms-readings"),
-            reading("probability", pct(row.p)),
-            reading("log-odds", signed(row.logOdds), row.logOdds >= 0 ? "gsqf-up" : "gsqf-down"),
-          ),
-        );
+        if (k < 3) {
+          const masked = new Set(row.masked);
+          const title = k === 1 ? "All masked" : row.title;
+          const art = molecule(m, { room: 84, cap: 16, masked, framed: k === 2 ? masked : null, label: `${m.name}: ${title.toLowerCase()}` });
+          return panel(
+            title,
+            add(el("div", "gsqf-ms-art"), art),
+            add(
+              el("div", "gsqf-ms-readings"),
+              reading("probability", pct(row.p)),
+              reading("log-odds", signed(row.logOdds), row.logOdds >= 0 ? "gsqf-up" : "gsqf-down"),
+            ),
+          );
+        }
+        // 4th card: live click-to-mask initialized to the preset random masking
+        const initial = row.masked;
+        const initialSet = new Set(initial);
+        const live = new Set(!isProbe && state.maskings?.key === key ? state.maskings.atoms : initial);
+        const sameAsInitial = () => live.size === initialSet.size && [...live].every((a) => initialSet.has(a));
+        const initLogOdds = sameAsInitial() ? row.logOdds : predict(m, task, live);
+        const initP = sameAsInitial() ? row.p : sig(initLogOdds);
+        const art = molecule(m, { room: 84, cap: 16, masked: live, label: `${m.name}: interactive masking. Click or press Enter on atoms to toggle` });
+        art.classList.add("gsqf-ms-interactive");
+        const { s, pos } = art.geom;
+        const atomNodes = [...art.layers.atoms.children];
+        const probRow = reading("probability", pct(initP));
+        const probVal = probRow.querySelector("strong");
+        const oddsRow = reading("log-odds", signed(initLogOdds), initLogOdds >= 0 ? "gsqf-up" : "gsqf-down");
+        const oddsVal = oddsRow.querySelector("strong");
+        const resetBtn = el("button", "gsqf-ms-reset", "Reset");
+        resetBtn.type = "button";
+        const hits = [];
+        const updateLive = () => {
+          if (!isProbe) state.maskings = { key, atoms: [...live] };
+          const atDefault = sameAsInitial();
+          const logOdds = atDefault ? row.logOdds : predict(m, task, live);
+          const p = atDefault ? row.p : sig(logOdds);
+          probVal.textContent = pct(p);
+          oddsVal.textContent = signed(logOdds);
+          oddsVal.className = logOdds >= 0 ? "gsqf-up" : "gsqf-down";
+          resetBtn.disabled = atDefault;
+          atomNodes.forEach((node, idx) => node.classList.toggle("gsqf-masked", live.has(idx)));
+          hits.forEach((hit, idx) => {
+            const isMasked = live.has(idx);
+            hit.setAttribute("aria-pressed", String(isMasked));
+            hit.setAttribute("aria-label", `${G.atomName(m, idx)} ${idx + 1}: ${isMasked ? "masked, activate to unmask" : "present, activate to mask"}`);
+          });
+        };
+        m.atoms.forEach((_, idx) => {
+          const [x, y] = pos[idx];
+          const isMasked = live.has(idx);
+          const hit = svgEl("circle", {
+            class: "gsqf-ms-hit",
+            cx: x.toFixed(2),
+            cy: y.toFixed(2),
+            r: (0.48 * s).toFixed(2),
+            role: "button",
+            tabindex: "0",
+            "aria-pressed": String(isMasked),
+            "aria-label": `${G.atomName(m, idx)} ${idx + 1}: ${isMasked ? "masked, activate to unmask" : "present, activate to mask"}`,
+          });
+          const toggleAtom = () => {
+            if (live.has(idx)) live.delete(idx);
+            else live.add(idx);
+            updateLive();
+          };
+          hit.addEventListener("click", (event) => {
+            event.stopPropagation();
+            toggleAtom();
+          });
+          hit.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              toggleAtom();
+            }
+          });
+          hit.addEventListener("pointerenter", () => atomNodes[idx].classList.add("gsqf-ms-hover"));
+          hit.addEventListener("pointerleave", () => atomNodes[idx].classList.remove("gsqf-ms-hover"));
+          art.layers.over.append(hit);
+          hits.push(hit);
+        });
+        resetBtn.disabled = sameAsInitial();
+        resetBtn.addEventListener("click", () => {
+          live.clear();
+          for (const a of initial) live.add(a);
+          updateLive();
+        });
+        const controls = add(el("div", "gsqf-ms-controls"), el("span", "gsqf-ms-hint", "Click atoms to mask"), resetBtn);
+        const card = panel("Try masking", add(el("div", "gsqf-ms-art"), art), add(el("div", "gsqf-ms-readings"), probRow, oddsRow), controls);
+        card.classList.add("gsqf-ms-try");
+        return card;
       });
       layer.append(columns("gsqf-four", ...panels));
     },
@@ -743,7 +1445,10 @@
       while (count > 0 && count < shown.length && Math.abs(Math.abs(shown[count].v) - Math.abs(shown[count - 1].v)) < 1e-4) count++;
       shown = shown.slice(0, count);
       const scale = largest(ex.rows(rowsKey(k)).map(([, v]) => v));
-      return molecule(m, { halos: ex.singles(rowsKey(k)), groups: shown, largest: scale, label: `${m.name}: SI-Graph of the ${NAMES[k]}` });
+      return {
+        svg: molecule(m, { halos: ex.singles(rowsKey(k)), groups: shown, largest: scale, label: `${m.name}: SI-Graph of the ${NAMES[k]}` }),
+        shownCount: shown.length,
+      };
     };
     // a part replaced by the next one in the same place: the old fades out, the new one in
     const swap = (holder, next, fade) => {
@@ -767,6 +1472,7 @@
         const order = () => (ORDERS.includes(state.order) ? state.order : 2);
         const title = el("div", "gsqf-order-title");
         const art = el("div", "gsqf-order-art");
+        const capNote = el("div", "gsqf-order-cap");
         const table = el("div", "gsqf-order-table");
         table.setAttribute("role", "group");
         table.setAttribute("aria-label", "Contributions of the SI-Graph by explanation order");
@@ -814,11 +1520,15 @@
           el("span", "", " = "),
           el("strong", part.difference >= 0 ? "gsqf-up" : "gsqf-down", signed(part.difference, 4)),
         );
-        layer.append(add(el("div", "gsqf-order"), add(el("div", "gsqf-order-left"), title, art), add(el("div", "gsqf-order-right"), table, check)));
+        layer.append(add(el("div", "gsqf-order"), add(el("div", "gsqf-order-left"), title, art, capNote), add(el("div", "gsqf-order-right"), table, check)));
         const show = (fade) => {
           const k = order();
+          const { svg, shownCount } = siGraph(m, ex, k);
+          const total = part.orders[k].count;
+          const noteText = k !== 1 && shownCount < total ? `showing top ${shownCount} of ${thousands(total)}` : "\u00a0";
           swap(title, add(el("p", "gsqf-title"), ...rich(TITLES[k])), fade);
-          swap(art, siGraph(m, ex, k), fade);
+          swap(art, svg, fade);
+          swap(capNote, el("p", "gsqf-order-note", noteText), fade);
           for (const [key, nodes] of Object.entries(cells)) for (const node of nodes) node.classList.toggle("gsqf-order-on", key === String(k));
         };
         show(false);
@@ -876,6 +1586,287 @@
   };
   // ===== end: arrangement =====
 
+  // ===== figure: stories =====
+  // Three signature explorer molecules side by side (1,3-Dinitrobenzene, Benzimidazole, Indigo),
+  // with a top toggle between Shapley values (order 1) and 2-SII (order 2, default) so readers can
+  // immediately see what pairwise interactions uncover across all three molecules at once.
+  {
+    const STORIES = [
+      { id: "dinitrobenzene", task: "mutagenic", pair: [6, 7], pairLabel: "N–O", singleRows: [[6, "N"], [7, "O"]] },
+      { id: "benzimidazole", task: "indole", pair: [4, 6], pairLabel: "N–N veto", singleRows: [[4, "Each N"]] },
+      { id: "indigo", task: "indole", pair: [0, 13], pairLabel: "O–N", singleRows: [[13, "N"], [0, "O"]] },
+    ];
+    FIGURES.stories = {
+      fixed: true,
+      draw(layer, c, state) {
+        state.order ??= 2;
+        const order = state.order;
+        const switcher = toggle(
+          [
+            [1, "Shapley values (order 1)"],
+            [2, "Order 2 (2-SII)"],
+          ],
+          order,
+          (next) => {
+            state.order = next;
+            c.redraw();
+          },
+          "Explanation order",
+        );
+        const panels = STORIES.map((spec) => {
+          const m = moleculeOf(spec.id);
+          const task = taskOf(spec.task);
+          const ex = explanationOf(spec.id, spec.task);
+          if (!m || !task || !ex) return null;
+          const s1 = ex.singles(1);
+          const s2 = ex.singles(2);
+          const pairs2 = ex.groups(2);
+          const pairKey = spec.pair.join();
+          const highlight = pairs2.find((g) => g.atoms.length === 2 && g.atoms.join() === pairKey);
+          let groups = [];
+          if (order === 2 && pairs2.length) {
+            const top = Math.abs(pairs2[0].v);
+            const shown = pairs2.filter((g, i) => i < 7 || Math.abs(g.v) >= 0.08 * top).slice(0, 10);
+            if (highlight && !shown.includes(highlight)) shown.push(highlight);
+            groups = shown.map((g) => ({ ...g, emph: g === highlight ? 1 : 0.35 }));
+          }
+          const scale = largest(ex.rows(order).map(([, v]) => v));
+          const art = molecule(m, {
+            halos: order === 1 ? s1 : s2,
+            groups,
+            largest: scale,
+            framed: new Set(spec.pair),
+            room: 80,
+            cap: 15,
+            label: `${m.name}: ${order === 1 ? "Shapley values" : "2-SII"} for ${task.label}`,
+          });
+          const head = add(
+            el("p", "gsqf-title"),
+            m.name,
+            el("span", "gsqf-st-sub", `${task.label}? · ${(100 * ex.p).toFixed(1)}%`),
+          );
+          const readings = el("div", "gsqf-st-readings");
+          for (const [idx, lbl] of spec.singleRows) {
+            const v1 = s1[idx] ?? 0;
+            const v2 = s2[idx] ?? 0;
+            if (order === 1) {
+              readings.append(reading(lbl, signed(v1), v1 >= 0 ? "gsqf-up" : "gsqf-down"));
+            } else {
+              const row = el("p", "gsqf-reading");
+              const shift = add(
+                el("span", "gsqf-st-shift"),
+                el("span", "gsqf-st-from", signed(v1)),
+                " → ",
+                el("strong", v2 >= 0 ? "gsqf-up" : "gsqf-down", signed(v2)),
+              );
+              readings.append(add(row, el("span", "", lbl), shift));
+            }
+          }
+          if (order === 1 || !highlight) {
+            readings.append(reading(spec.pairLabel, "—", "gsqf-st-none"));
+          } else {
+            const pairRow = reading(spec.pairLabel, signed(highlight.v), highlight.v >= 0 ? "gsqf-up" : "gsqf-down");
+            pairRow.classList.add("gsqf-st-pair");
+            readings.append(pairRow);
+          }
+          return add(el("div", "gsqf-panel gsqf-st-panel"), head, add(el("div", "gsqf-st-art"), art), readings);
+        }).filter(Boolean);
+        const key = legend([
+          ["gsqf-red gsqf-round", "raises log-odds"],
+          ["gsqf-blue gsqf-round", "lowers log-odds"],
+          ["gsqf-st-ring", "highlighted pair"],
+        ]);
+        layer.append(add(el("div", "gsqf-st"), add(el("div", "gsqf-st-bar"), switcher), add(el("div", "gsqf-st-grid"), ...panels), key));
+      },
+    };
+  }
+  // ===== end: stories =====
+
+  // ===== figure: mechanism =====
+  // Three-step visual schematic on a 6-node chain (1–2–3–4–5–6) with a 1-layer GNN (l = 1)
+  // explaining why Möbius interactions vanish outside receptive fields under linear sum pooling
+  // and why a non-linear MLP readout breaks that locality.
+  {
+    const NODES = [1, 2, 3, 4, 5, 6];
+    const XS = [18, 54, 90, 126, 162, 198];
+    const R = 10.5;
+    const capsule = (from, to, y, cls) =>
+      svgEl("rect", {
+        class: cls,
+        x: (XS[from] - 16).toFixed(1),
+        y: (y - 16).toFixed(1),
+        width: (XS[to] - XS[from] + 32).toFixed(1),
+        height: "32",
+        rx: "16",
+      });
+    const chainSvg = (y, label) => {
+      const svg = svgEl("svg", { class: "gsqf-mech-svg", viewBox: "0 0 216 120", role: "img", "aria-label": label });
+      const bg = svg.appendChild(svgEl("g"));
+      const arcs = svg.appendChild(svgEl("g"));
+      const bonds = svg.appendChild(svgEl("g"));
+      const nodes = svg.appendChild(svgEl("g"));
+      const bondEls = [];
+      for (let i = 0; i < NODES.length - 1; i++) {
+        bondEls.push(bonds.appendChild(svgEl("line", { class: "gsqf-mech-bond", x1: XS[i], y1: y, x2: XS[i + 1], y2: y })));
+      }
+      const nodeEls = NODES.map((num, i) => {
+        const g = svgEl("g", { class: "gsqf-mech-node" });
+        g.append(
+          svgEl("circle", { class: "gsqf-mech-disc", cx: XS[i], cy: y, r: R }),
+          svgEl("text", { class: "gsqf-mech-num", x: XS[i], y }, String(num)),
+        );
+        nodes.append(g);
+        return g;
+      });
+      return { svg, bg, arcs, bondEls, nodeEls };
+    };
+    FIGURES.mechanism = {
+      fixed: true,
+      draw(layer, c, state) {
+        state.focus ??= 1; // 0-indexed node 1 -> label "2"
+        const Y = 58;
+
+        // Card 1: Local node games (interactive focus on any node 1..6)
+        const c1 = chainSvg(Y, "6-node chain with 1-layer receptive field around node 2");
+        const c1Glow = c1.bg.appendChild(capsule(0, 2, Y, "gsqf-mech-field"));
+        const c1Tag = c1.arcs.appendChild(svgEl("text", { class: "gsqf-mech-tag gsqf-mech-amber-text", x: XS[1], y: 24, "text-anchor": "middle" }));
+        const c1OutTag = c1.arcs.appendChild(svgEl("text", { class: "gsqf-mech-tag gsqf-mech-muted-text", x: XS[4], y: 94, "text-anchor": "middle" }));
+        const c1Desc = el("p", "gsqf-mech-desc");
+        const hits = NODES.map((num, i) => {
+          const hit = svgEl("circle", {
+            class: "gsqf-mech-hit",
+            cx: XS[i],
+            cy: Y,
+            r: 15,
+            role: "button",
+            tabindex: "0",
+            "aria-label": `Inspect 1-hop receptive field of node ${num}`,
+          });
+          const pick = () => {
+            state.focus = i;
+            updateCard1();
+          };
+          hit.addEventListener("click", pick);
+          hit.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              pick();
+            }
+          });
+          c1.svg.append(hit);
+          return hit;
+        });
+        const updateCard1 = () => {
+          const f = state.focus;
+          const lo = Math.max(0, f - 1);
+          const hi = Math.min(NODES.length - 1, f + 1);
+          c1Glow.setAttribute("x", (XS[lo] - 16).toFixed(1));
+          c1Glow.setAttribute("width", (XS[hi] - XS[lo] + 32).toFixed(1));
+          const inList = NODES.slice(lo, hi + 1);
+          const outList = NODES.filter((_, idx) => idx < lo || idx > hi);
+          const midX = (XS[lo] + XS[hi]) / 2;
+          c1Tag.setAttribute("x", Math.max(48, Math.min(168, midX)).toFixed(1));
+          c1Tag.textContent = `1-hop field {${inList.join(",")}}`;
+          const outX = f <= 2 ? (XS[hi + 1] + XS[NODES.length - 1]) / 2 : (XS[0] + XS[lo - 1]) / 2;
+          c1OutTag.setAttribute("x", Math.max(44, Math.min(172, outX)).toFixed(1));
+          c1OutTag.textContent = `unseen: {${outList.join(",")}}`;
+          c1.nodeEls.forEach((node, idx) => {
+            const inside = idx >= lo && idx <= hi;
+            node.classList.toggle("gsqf-mech-src", idx === f);
+            node.classList.toggle("gsqf-mech-in", inside && idx !== f);
+            node.classList.toggle("gsqf-mech-dim", !inside);
+          });
+          c1.bondEls.forEach((bond, idx) => {
+            const inside = idx >= lo && idx + 1 <= hi;
+            bond.classList.toggle("gsqf-mech-dim", !inside);
+          });
+          hits.forEach((hit, idx) => hit.setAttribute("aria-pressed", String(idx === f)));
+          c1Desc.replaceChildren(
+            "Node ",
+            el("strong", "", String(f + 1)),
+            ` sees only {${inList.join(", ")}}. Its embedding cannot depend on {${outList.join(", ")}}, so its interactions stay local.`,
+          );
+          c1.svg.setAttribute("aria-label", `6-node chain: node ${f + 1} has 1-hop receptive field {${inList.join(", ")}}`);
+        };
+        updateCard1();
+        const card1 = add(
+          el("div", "gsqf-mech-card"),
+          add(el("p", "gsqf-mech-head"), el("span", "gsqf-mech-step", "1"), "Local node games"),
+          c1.svg,
+          c1Desc,
+          el("p", "gsqf-mech-hint", "Click any node to move its 1-hop field"),
+        );
+
+        // Card 2: Linear pooling keeps locality
+        const c2 = chainSvg(Y, "Linear sum pooling: nodes 1 and 3 interact inside node 2's field; nodes 1 and 5 share no field so their interaction is 0");
+        c2.bg.append(capsule(0, 2, Y, "gsqf-mech-field"));
+        // 1 <-> 3 solid arc above (dist 2 = 2l, can interact)
+        c2.arcs.append(
+          svgEl("path", { class: "gsqf-mech-arc-ok", d: `M ${XS[0]} ${Y - R - 2} Q ${(XS[0] + XS[2]) / 2} 18 ${XS[2]} ${Y - R - 2}` }),
+          svgEl("text", { class: "gsqf-mech-tag gsqf-mech-amber-text", x: (XS[0] + XS[2]) / 2, y: 15, "text-anchor": "middle" }, "dist 2 = 2ℓ · can interact"),
+          // 1 ... 5 dashed arc below (dist 4 > 2l, MI = 0)
+          svgEl("path", { class: "gsqf-mech-arc-zero", d: `M ${XS[0]} ${Y + R + 2} Q ${(XS[0] + XS[4]) / 2} 102 ${XS[4]} ${Y + R + 2}` }),
+          svgEl("text", { class: "gsqf-mech-tag gsqf-mech-muted-text", x: (XS[0] + XS[4]) / 2, y: 112, "text-anchor": "middle" }, "dist 4 > 2ℓ · MI = 0"),
+        );
+        c2.nodeEls[0].classList.add("gsqf-mech-hi");
+        c2.nodeEls[1].classList.add("gsqf-mech-in");
+        c2.nodeEls[2].classList.add("gsqf-mech-hi");
+        c2.nodeEls[4].classList.add("gsqf-mech-far");
+        const card2 = add(
+          el("div", "gsqf-mech-card"),
+          add(el("p", "gsqf-mech-head"), el("span", "gsqf-mech-step", "2"), "Linear pooling keeps locality"),
+          c2.svg,
+          add(
+            el("p", "gsqf-mech-desc"),
+            "Sum pooling adds node games. ",
+            el("strong", "", "1 & 3"),
+            " share node 2's field; no node sees both ",
+            el("strong", "", "1 & 5"),
+            ", so their MI is ",
+            el("strong", "", "0"),
+            ".",
+          ),
+        );
+
+        // Card 3: Non-linear readout breaks it
+        const Y3 = 48;
+        const c3 = chainSvg(Y3, "Non-linear MLP readout mixes node 2 and node 5 embeddings, creating non-zero interactions between distant nodes 1 and 5");
+        c3.bg.append(
+          capsule(0, 2, Y3, "gsqf-mech-field"),
+          capsule(3, 5, Y3, "gsqf-mech-field-alt"),
+        );
+        // arrows from node 2 and node 5 into MLP box, plus red coupling arc 1 <-> 5 over top
+        c3.arcs.append(
+          svgEl("path", { class: "gsqf-mech-arc-break", d: `M ${XS[0]} ${Y3 - R - 2} Q ${(XS[0] + XS[4]) / 2} 6 ${XS[4]} ${Y3 - R - 2}` }),
+          svgEl("text", { class: "gsqf-mech-tag gsqf-mech-red-text", x: (XS[0] + XS[4]) / 2, y: 12, "text-anchor": "middle" }, "1 ↔ 5 coupled · MI ≠ 0"),
+          svgEl("path", { class: "gsqf-mech-wire", d: `M ${XS[1]} ${Y3 + R + 3} Q ${XS[1]} 92 84 92` }),
+          svgEl("path", { class: "gsqf-mech-wire", d: `M ${XS[4]} ${Y3 + R + 3} Q ${XS[4]} 92 132 92` }),
+          svgEl("rect", { class: "gsqf-mech-mlp", x: "84", y: "81", width: "48", height: "22", rx: "6" }),
+          svgEl("text", { class: "gsqf-mech-mlp-txt", x: "108", y: "92", "text-anchor": "middle" }, "MLP"),
+        );
+        c3.nodeEls[0].classList.add("gsqf-mech-break");
+        c3.nodeEls[1].classList.add("gsqf-mech-in");
+        c3.nodeEls[4].classList.add("gsqf-mech-break");
+        const card3 = add(
+          el("div", "gsqf-mech-card"),
+          add(el("p", "gsqf-mech-head"), el("span", "gsqf-mech-step", "3"), "Non-linear readout breaks it"),
+          c3.svg,
+          add(
+            el("p", "gsqf-mech-desc"),
+            "An ",
+            el("strong", "", "MLP"),
+            " after pooling mixes embeddings from nodes 2 and 5, coupling distant nodes (",
+            el("strong", "", "1 & 5"),
+            ") across the whole graph.",
+          ),
+        );
+
+        layer.append(add(el("div", "gsqf-mech"), add(el("div", "gsqf-mech-cards"), card1, card2, card3)));
+      },
+    };
+  }
+  // ===== end: mechanism =====
+
   // ===== figure: sparsity =====
   // All 2^n Möbius interactions of the molecule for the question shown, by brute force over all
   // 2^n maskings (../compute/sparsity.py, the GNN in float64), by the size of their set against
@@ -894,6 +1885,7 @@
     };
     const LOW = -16; // values below 10^LOW (and exact zeros) lie in the lowest bin
     FIGURES.sparsity = {
+      defaultMolecule: "indigo",
       draw(layer, c) {
         const d = c.part?.cases?.[`${c.molecule.id}/${c.task.id}`];
         if (!d) return placeholder(layer, c, "sparsity");
@@ -912,7 +1904,8 @@
           reading("largest |MI| outside 𝓘", d.outside ? tiny(f.max_out) : "–"),
           reading("largest |MI| inside 𝓘", fmt(f.max_in, 2)),
         );
-        layer.append(add(el("div", "gsqf-sp"), legendNode, holder, readings));
+        const nudge = !d.outside ? indigoNudge(d.n, 3, c.choose) : null;
+        layer.append(add(el("div", "gsqf-sp"), legendNode, holder, readings, nudge));
         const plot = chart(holder, 250, { left: 64, right: 14, top: 10, bottom: 36 });
         const { draw, box } = plot;
         plot.inset(legendNode);
@@ -977,6 +1970,8 @@
       return `${(100 * part).toFixed(digits)}%`;
     };
     FIGURES.complexity = {
+      defaultMolecule: "indigo",
+      topologyOnly: true,
       draw(layer, c, state) {
         const part = c.part;
         if (!part) return placeholder(layer, c, "complexity");
@@ -1001,7 +1996,8 @@
           reading("all maskings, 2ⁿ", thousands(2 ** shown.n)),
           reading("share", share(calls / 2 ** shown.n)),
         );
-        layer.append(add(el("div", "gsqf-cx"), legendNode, holder, control, readings));
+        const nudge = calls >= 2 ** shown.n && shown.id !== "indigo" ? indigoNudge(shown.n, state.layers, c.choose) : null;
+        layer.append(add(el("div", "gsqf-cx"), legendNode, holder, control, readings, nudge));
         const plot = chart(holder, 250, { left: 52, right: 14, top: 10, bottom: 36 });
         const { draw, box } = plot;
         plot.inset(legendNode, control);
@@ -1081,6 +2077,7 @@
     // the case of the molecule and the question shown, else the molecule's own question
     const caseOf = (c) => c.part?.cases?.[`${c.molecule.id}/${c.task.id}`] ?? c.part?.cases?.[`${c.molecule.id}/${c.own.id}`];
     FIGURES.approximation = {
+      defaultMolecule: "indigo",
       draw(layer, c) {
         const d = caseOf(c);
         if (!d) return placeholder(layer, c, "approximation");
@@ -1105,7 +2102,8 @@
             ? reading("approximators exact there too", `${series.slice(1).filter((s) => s.mean[last] < EXACT).length} of ${series.length - 1}`)
             : reading("best approximator there", `${best.method}, ${mse(best.mean[last])}`),
         );
-        layer.append(add(el("div", "gsqf-ap"), legendNode, holder, readings));
+        const nudge = trivial ? indigoNudge(c.molecule.atoms.length, 3, c.choose) : null;
+        layer.append(add(el("div", "gsqf-ap"), legendNode, holder, readings, nudge));
         holder.append(tip);
         const plot = chart(holder, 260, { left: 52, right: 14, top: 10, bottom: 36 });
         const { draw, box } = plot;
@@ -1176,7 +2174,7 @@
   // baselines (cool colors), each as a baseline (solid) and as its interaction-informed variant
   // (dashed), with the paper's bands (the standard error). The coordinates are those of the
   // paper's vector graphic (../compute/paper_approximation.py). A method of the legend that the
-  // pointer is over (or that has the focus) is drawn alone.
+  // pointer is over (or that is clicked/focused) is drawn alone.
   {
     const METHODS = ["GraphSHAP-IQ", "KernelSHAP-IQ", "Inc. KernelSHAP-IQ", "SVARM-IQ", "SHAP-IQ", "Permutation Sampling"];
     const colorOf = (method) => `gsqf-pa-m${METHODS.indexOf(method)}`;
@@ -1190,20 +2188,23 @@
           ...METHODS.map((method) => {
             const item = add(el("span", "gsqf-pa-key"), el("i", `gsqf-swatch gsqf-pa-swatch ${colorOf(method)}`), method);
             item.tabIndex = 0;
+            item.setAttribute("role", "button");
+            item.setAttribute("aria-pressed", "false");
             item.dataset.method = method;
             return item;
           }),
         );
+        const hint = el("p", "gsqf-pa-hint", "Hover or click a method to isolate");
         const variants = legend([
           ["gsqf-solid", "baseline"],
           ["gsqf-dashed", "interaction-informed"],
         ]);
         variants.classList.add("gsqf-pa-variants");
         const holder = el("div", "gsqf-plot");
-        layer.append(add(el("div", "gsqf-pa"), keys, holder, variants));
+        layer.append(add(el("div", "gsqf-pa"), keys, hint, holder, variants));
         const plot = chart(holder, 270, { left: 52, right: 14, top: 10, bottom: 36 });
         const { draw, box } = plot;
-        plot.inset(keys, variants);
+        plot.inset(keys, hint, variants);
         plot.svg.setAttribute("role", "img");
         plot.svg.setAttribute("aria-label", "The paper's MSE of 2-SII estimates against model evaluations for GraphSHAP-IQ and five baselines, with and without their interaction-informed variants");
         const x = plot.linear([0, 8200], [box.x0, box.x1]);
@@ -1234,19 +2235,33 @@
         // GraphSHAP-IQ named at its curve, under the knee at 10^-7, where no curve runs
         const [sx, sy] = part.series.find((s) => s.method === "GraphSHAP-IQ").points[2];
         draw("text", { class: "gsqf-strong", x: x(sx) - 6, y: y(sy) + 18, "text-anchor": "end" }, "GraphSHAP-IQ");
-        // the legend points at a method
+        // the legend points at or pins a method
+        let pinned = null;
         const focus = (method) => {
           for (const [key, group] of groups) group.classList.toggle("gsqf-pa-dimmed", method !== null && key !== method);
-          for (const item of keys.children) item.classList.toggle("gsqf-pa-off", method !== null && item.dataset.method !== method);
+          for (const item of keys.children) {
+            item.classList.toggle("gsqf-pa-off", method !== null && item.dataset.method !== method);
+            item.classList.toggle("gsqf-pa-pinned", pinned !== null && item.dataset.method === pinned);
+            item.setAttribute("aria-pressed", String(pinned !== null && item.dataset.method === pinned));
+          }
         };
         for (const item of keys.children) {
-          for (const [type, method] of [
-            ["pointerenter", item.dataset.method],
-            ["pointerleave", null],
-            ["focus", item.dataset.method],
-            ["blur", null],
-          ])
-            item.addEventListener(type, () => focus(method));
+          const method = item.dataset.method;
+          item.addEventListener("pointerenter", () => focus(method));
+          item.addEventListener("pointerleave", () => focus(pinned));
+          item.addEventListener("focus", () => focus(method));
+          item.addEventListener("blur", () => focus(pinned));
+          const togglePin = () => {
+            pinned = pinned === method ? null : method;
+            focus(pinned);
+          };
+          item.addEventListener("click", togglePin);
+          item.addEventListener("keydown", (event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              togglePin();
+            }
+          });
         }
       },
     };
@@ -1255,14 +2270,12 @@
 
   // ===== figure: orders =====
   // For each of the seven molecules (its own question), the sums of its positive and of its negative
-  // Möbius interactions of 1, 2, 3 and 4 or more atoms (../compute/orders.py, from the complete
-  // MIs), as bars to the right and to the left of zero, on a symmetric log scale (sign · log10(1 +
+  // contributions of 1, 2, 3 and 4 (or ≥4) atoms (../compute/orders.py, from the complete MIs and
+  // 4-SII), as bars to the right and to the left of zero, on a symmetric log scale (sign · log10(1 +
   // |x|)), so that sums of 3 and of 5,000 can be read on one axis. An ink line marks what all of a
-  // molecule's MIs sum to: its log-odds minus the prediction with no atoms. The molecule shown is
-  // in a band of amber.
+  // molecule's terms sum to: its log-odds minus the prediction with all atoms masked.
   {
     const SIZES = ["1", "2", "3", "4"];
-    const SIZE_LABELS = { 1: "1", 2: "2", 3: "3", 4: "≥4" };
     const symlog = (v) => Math.sign(v) * Math.log10(1 + Math.abs(v));
     // a tick of the symmetric log axis: 0, ±10, ±10², ...
     const tickLabel = (v) => {
@@ -1272,18 +2285,35 @@
       return p === 1 ? `${sign}10` : [`${sign}10`, String(p)];
     };
     FIGURES.orders = {
-      draw(layer, c) {
+      fixed: true,
+      draw(layer, c, state) {
         const part = c.part;
         if (!part) return placeholder(layer, c, "orders");
+        state.mode ??= "moebius";
+        const mode = state.mode === "kSII4" ? "kSII4" : "moebius";
+        const isMI = mode === "moebius";
+        const sizeLabels = isMI ? { 1: "1", 2: "2", 3: "3", 4: "≥4" } : { 1: "1", 2: "2", 3: "3", 4: "4" };
         const mols = c.molecules.filter((m) => part[m.id]);
+        const switcher = toggle(
+          [
+            ["moebius", "Möbius (all orders)"],
+            ["kSII4", "4-SII"],
+          ],
+          mode,
+          (next) => {
+            state.mode = next;
+            c.redraw();
+          },
+          "Interaction representation",
+        );
         const legendNode = legend([
-          ["gsqf-red", "positive MIs"],
-          ["gsqf-blue", "negative MIs"],
-          ["gsqf-ords-net", "all MIs: log-odds − no atoms"],
+          ["gsqf-red", isMI ? "positive MIs" : "positive 4-SII"],
+          ["gsqf-blue", isMI ? "negative MIs" : "negative 4-SII"],
+          ["gsqf-ords-net", "net sum: log-odds − all masked"],
           ["gsqf-dashed", "±100"],
         ]);
         const holder = el("div", "gsqf-plot");
-        layer.append(add(el("div", "gsqf-ords"), legendNode, holder));
+        layer.append(add(el("div", "gsqf-ords"), add(el("div", "gsqf-ords-bar"), switcher), legendNode, holder));
         // a size's row, and the room between two molecules (larger where the texts are, on a phone)
         const type = parseFloat(getComputedStyle(holder).getPropertyValue("--gsqf-type")) || 1;
         const ROW = Math.round(10 * type);
@@ -1293,37 +2323,46 @@
         const { draw, box, width } = plot;
         plot.inset(legendNode);
         plot.svg.setAttribute("role", "img");
-        plot.svg.setAttribute("aria-label", "Sums of the positive and of the negative Möbius interactions of 1, 2, 3 and 4 or more atoms, for the seven molecules");
+        plot.svg.setAttribute(
+          "aria-label",
+          isMI
+            ? "Sums of the positive and of the negative Möbius interactions of 1, 2, 3 and 4 or more atoms, for the seven molecules"
+            : "Sums of the positive and of the negative 4-SII interactions of 1, 2, 3 and 4 atoms, for the seven molecules",
+        );
         const narrow = box.x1 - box.x0 < 300;
         const x = plot.linear([-4.05, 4.05], [box.x0, box.x1]);
         const X = (v) => x(symlog(v));
         const ticks = [-1e4, -1e3, -1e2, -10, 0, 10, 1e2, 1e3, 1e4];
         const y0 = (k) => box.y0 + k * (group + GAP); // the top of a molecule's rows
-        // the band of the molecule shown, under everything
-        const shown = mols.findIndex((m) => m.id === c.molecule.id);
-        if (shown >= 0) draw("rect", { class: "gsqf-ords-band", x: 0, y: y0(shown) - GAP / 2 + 1, width, height: group + GAP - 2, rx: 6 });
         for (const t of ticks) draw("line", { class: t === 0 ? "gsqf-axis" : "gsqf-grid", x1: X(t), x2: X(t), y1: box.y0 - 4, y2: box.y1 });
         for (const t of [-100, 100]) draw("line", { class: "gsqf-mark", x1: X(t), x2: X(t), y1: box.y0 - 4, y2: box.y1 });
         const labelled = narrow ? ticks.filter((t) => t === 0 || Math.abs(t) === 1e2 || Math.abs(t) === 1e4) : ticks;
-        plot.xAxis(X, labelled, narrow ? "sum of the MIs (symmetric log scale)" : "sum of the Möbius interactions of each size (symmetric log scale)", tickLabel);
+        const xLabel = isMI
+          ? narrow
+            ? "sum of the MIs (symmetric log scale)"
+            : "sum of the Möbius interactions of each size (symmetric log scale)"
+          : narrow
+            ? "sum of 4-SII (symmetric log scale)"
+            : "sum of the 4-SII terms of each size (symmetric log scale)";
+        plot.xAxis(X, labelled, xLabel, tickLabel);
         // the heads of the columns at the left and the right
         draw("text", { x: box.x0 - 8, y: box.y0 - 6, "text-anchor": "end", class: "gsqf-ords-head" }, "atoms");
-        draw("text", { x: width - 2, y: box.y0 - 6, "text-anchor": "end", class: "gsqf-ords-head" }, "all MIs");
+        draw("text", { x: width - 2, y: box.y0 - 6, "text-anchor": "end", class: "gsqf-ords-head" }, "sum");
         mols.forEach((m, k) => {
           const d = part[m.id];
+          const series = d[mode] ?? d.moebius;
           const at = y0(k);
-          const on = k === shown;
-          draw("text", { x: 4, y: at + group / 2, "dominant-baseline": "central", class: on ? "gsqf-strong" : "" }, m.short ?? m.name);
+          draw("text", { x: 4, y: at + group / 2, "dominant-baseline": "central" }, m.short ?? m.name);
           SIZES.forEach((size, j) => {
-            const { positive, negative } = d.moebius[size];
+            const { positive, negative } = series[size];
             const yy = at + j * ROW + 1.5;
             const h = ROW - 3;
-            draw("text", { x: box.x0 - 8, y: yy + h / 2, "dominant-baseline": "central", "text-anchor": "end", class: "gsqf-ords-size" }, SIZE_LABELS[size]);
+            draw("text", { x: box.x0 - 8, y: yy + h / 2, "dominant-baseline": "central", "text-anchor": "end", class: "gsqf-ords-size" }, sizeLabels[size]);
             draw("rect", { class: "gsqf-red gsqf-ords-bar", x: X(0), y: yy, width: Math.max(0, X(positive) - X(0)), height: h });
             draw("rect", { class: "gsqf-blue gsqf-ords-bar", x: X(negative), y: yy, width: Math.max(0, X(0) - X(negative)), height: h });
           });
           draw("line", { class: "gsqf-ords-net", x1: X(d.difference), x2: X(d.difference), y1: at - 1, y2: at + group + 1 });
-          draw("text", { x: width - 2, y: at + group / 2, "dominant-baseline": "central", "text-anchor": "end", class: on ? "gsqf-strong" : "" }, signed(d.difference));
+          draw("text", { x: width - 2, y: at + group / 2, "dominant-baseline": "central", "text-anchor": "end" }, signed(d.difference));
         });
       },
     };
@@ -1332,15 +2371,16 @@
 
   // ===== figure: algorithm =====
   // Algorithm 1 of the paper as a diff against the model-agnostic exact computation: line 1 as the
-  // model-agnostic computation has it (struck, gray) over GraphSHAP-IQ's line 1 (amber), then the
-  // shared lines 2 to 4. Beside every line, what it produces for the molecule shown, for both
-  // versions: sets, model calls, MIs and SIs (../compute/algorithm.py; they depend on the graph only,
-  // so l = 1, 2 and 4 need no GNN). The inputs of the Require line are the controls: the molecule
-  // (the frame's selector), l and k (sliders). The molecule shows what line 1 takes from the graph:
-  // the largest receptive field (amber), or all of N while the pointer is on the struck line. The
-  // sliders change the numbers and the field in place (no redraw: the drag goes on); the numbers
-  // fade out and in, as morph does. The lines are HTML with the paper's symbols, and become the
-  // page's MathJax once it has typeset them (fixed heights, so nothing moves).
+  // model-agnostic computation has it (struck, rose-tinted diff) over GraphSHAP-IQ's line 1 (amber),
+  // then the shared lines 2 to 4. Beside every line, a clearly separated two-column ledger compares
+  // what each step produces for the molecule shown: sets, model calls, MIs and SIs
+  // (../compute/algorithm.py; they depend on the graph only, so l = 1, 2 and 4 need no GNN). The
+  // inputs of the Require line are the controls: the molecule (the frame's selector), l and k
+  // (sliders). The molecule shows what line 1 takes from the graph: the largest receptive field
+  // (amber), or all of N while line 1 (-) is hovered or toggled. The sliders change the numbers and
+  // the field in place (no redraw: the drag goes on); the numbers fade out and in, as morph does.
+  // The lines are HTML with the paper's symbols, and become the page's MathJax once it has typeset
+  // them (fixed heights, so nothing moves).
   {
     const KEY = "algorithm";
     // the lines: TeX, for MathJax, and the same in HTML, until MathJax is there (constants)
@@ -1436,7 +2476,14 @@
       const digits = part >= 0.1 ? 0 : part >= 0.01 ? 1 : Math.max(1, 1 - Math.floor(Math.log10(100 * part)));
       return `${(100 * part).toFixed(digits)}%`;
     };
+    const speedup = (all, calls) => {
+      const factor = all / calls;
+      if (factor >= 100) return `${thousands(Math.round(factor))}×`;
+      return `${factor.toFixed(1).replace(/\.0$/, "")}×`;
+    };
     FIGURES.algorithm = {
+      defaultMolecule: "indigo",
+      topologyOnly: true,
       draw(layer, c, state) {
         const part = c.part?.molecules?.[c.molecule.id];
         if (!part) return placeholder(layer, c, KEY);
@@ -1446,7 +2493,9 @@
         const m = c.molecule;
         const n = part.n;
         const all = 2 ** n;
-        let pointed = false; // the pointer on the struck line 1: the molecule shows all of N
+        let hovered = null; // null | true (hovering minus) | false (hovering plus)
+        let pinned = false; // toggled by clicking or pressing Enter/Space on line 1
+        const showingAll = () => (hovered !== null ? hovered : pinned);
 
         // the molecule with the glow of the pipeline figure over the atoms of line 1
         // as large as it fits a box of 84 x 60 in the middle of the square, so that the box has one
@@ -1473,6 +2522,7 @@
         const frame = art.layers.over.appendChild(svgEl("circle", { class: "gsqf-al-frame", r: (0.38 * s).toFixed(2), cx: 0, cy: 0 }));
         const fieldLabel = add(el("span", "gsqf-al-label"), "largest ", math("field"), ": ", el("strong"), " of ", el("strong", "", String(n)));
         const allLabel = add(el("span", "gsqf-al-label"), math("N"), ": all ", el("strong", "", String(n)), " atoms");
+        const hint = add(el("p", "gsqf-al-hint"), "Hover or click line 1 to compare all ", math("N"), " vs receptive field");
 
         // the sliders: l and k of the Require line
         const symbol = (control, name, word) => {
@@ -1487,40 +2537,148 @@
         layersControl.input.setAttribute("aria-label", "Number of layers");
         orderControl.input.setAttribute("aria-label", "SI order");
 
-        // the lines: marker, number, the line, model-agnostic, GraphSHAP-IQ, what is counted
+        // the lines: marker, number, code + plain-language label, model-agnostic, GraphSHAP-IQ
         const value = (className = "") => el("span", className);
         const cells = { all: [], calls: [], zero: null, sis: [] };
-        const number = (key, gsq) => {
+        const number = (key, gsq, note = "") => {
           const node = add(el("span", `gsqf-al-num ${gsq ? "gsqf-al-gsq" : "gsqf-al-agn"}`), value("gsqf-al-value"));
           if (key) cells[key].push(node.firstChild);
+          if (note) node.append(el("small", "", note));
           return node;
         };
-        const row = (className, mark, no, line, agn, gsq, unit) =>
-          add(el("div", `gsqf-al-row ${className}`.trim()), el("span", "gsqf-al-mark", mark), el("span", "gsqf-al-no", no), add(el("span", "gsqf-al-code"), line), agn, gsq, el("span", "gsqf-al-unit", unit));
+        const emptyCell = (gsq) => {
+          const dash = el("span", "gsqf-al-dash", "–");
+          dash.setAttribute("aria-hidden", "true");
+          const node = add(el("span", `gsqf-al-num gsqf-al-empty ${gsq ? "gsqf-al-gsq" : "gsqf-al-agn"}`), dash);
+          node.setAttribute("aria-label", "not used");
+          return node;
+        };
+        const makeRow = (className, markNode, no, lineNode, subText, agn, gsq) => {
+          const codeCell = add(el("span", "gsqf-al-code"), lineNode, el("span", "gsqf-al-sub", subText));
+          const rowEl = add(
+            el("div", `gsqf-al-row ${className}`.trim()),
+            add(el("span", "gsqf-al-mark"), ...(markNode ? [markNode] : [])),
+            el("span", "gsqf-al-no", no),
+            codeCell,
+            agn,
+            gsq,
+          );
+          return { row: rowEl, code: codeCell };
+        };
+
         const zero = value("gsqf-al-zero");
         cells.zero = zero;
+        const zeroWrap = add(el("small", "gsqf-al-zero-note"), zero);
         const misAgn = number("all", false);
-        misAgn.append(add(el("small"), zero, " zero"));
+        misAgn.append(zeroWrap);
+
+        const sisGsq = number("sis", true);
+        sisGsq.append(el("small", "gsqf-al-exact", "exact, 0 extra calls"));
+
         const fill = el("span", "gsqf-al-fill");
         const pct = el("span", "gsqf-al-pct");
-        const minus = row("gsqf-al-minus", "−", "1:", math("minus"), number("all", false), number(null, true), "sets");
-        const plus = row("gsqf-al-plus", "+", "1:", math("plus"), number(null, false), number("calls", true), "sets");
+
+        const minusEntry = makeRow(
+          "gsqf-al-minus",
+          el("span", "gsqf-al-diff-badge gsqf-al-diff-minus", "−"),
+          "1:",
+          math("minus"),
+          "all subsets of N",
+          number("all", false, "sets"),
+          emptyCell(true),
+        );
+        const plusEntry = makeRow(
+          "gsqf-al-plus",
+          el("span", "gsqf-al-diff-badge gsqf-al-diff-plus", "+"),
+          "1:",
+          math("plus"),
+          "only within receptive fields",
+          emptyCell(false),
+          number("calls", true, "sets"),
+        );
+        const minus = minusEntry.row;
+        const plus = plusEntry.row;
+
+        const step2 = makeRow("gsqf-al-step2", null, "2:", math("calls"), "model calls", number("all", false), number("calls", true));
+        const step3 = makeRow("gsqf-al-step3", null, "3:", math("mis"), "Möbius interactions (MIs)", misAgn, number("calls", true));
+        const step4 = makeRow("gsqf-al-step4", null, "4:", math("sis"), "Shapley interactions (SIs)", number("sis", false), sisGsq);
+
+        // structural background rails & vertical divider (hidden on narrow stacked layout)
+        const divider = el("div", "gsqf-al-divider");
+        const railAgn = el("div", "gsqf-al-rail gsqf-al-rail-agn");
+        const railGsq = el("div", "gsqf-al-rail gsqf-al-rail-gsq");
+        for (const chrome of [divider, railAgn, railGsq]) chrome.setAttribute("aria-hidden", "true");
+
+        const headAgn = add(
+          el("span", "gsqf-al-num gsqf-al-agn gsqf-al-colhead"),
+          el("span", "gsqf-al-badge gsqf-al-badge-agn", "Model-agnostic"),
+          add(el("small", "gsqf-al-colsub"), "2", el("sup", "", "n"), " brute force"),
+        );
+        const headGsq = add(
+          el("span", "gsqf-al-num gsqf-al-gsq gsqf-al-colhead"),
+          el("span", "gsqf-al-badge gsqf-al-badge-gsq", "GraphSHAP-IQ"),
+          el("small", "gsqf-al-colsub", "receptive fields"),
+        );
+
+        const barBox = add(
+          el("div", "gsqf-al-bar-box"),
+          add(el("span", "gsqf-al-track"), fill),
+          pct,
+        );
+
         const table = add(
           el("div", "gsqf-al-lines"),
-          add(el("div", "gsqf-al-row gsqf-al-head"), el("span", "gsqf-al-mark"), el("span", "gsqf-al-no"), el("span", "gsqf-al-code"), el("span", "gsqf-al-num gsqf-al-agn", "model-agnostic"), el("span", "gsqf-al-num gsqf-al-gsq", "GraphSHAP-IQ"), el("span", "gsqf-al-unit")),
+          divider,
+          railAgn,
+          railGsq,
+          add(el("div", "gsqf-al-row gsqf-al-head"), el("span", "gsqf-al-head-code", "Algorithm step"), headAgn, headGsq),
           minus,
           plus,
-          row("", "", "2:", math("calls"), number("all", false), number("calls", true), "model calls"),
-          add(el("div", "gsqf-al-row gsqf-al-bar"), add(el("span", "gsqf-al-track"), fill), pct),
-          row("", "", "3:", math("mis"), misAgn, number("calls", true), "MIs"),
-          row("", "", "4:", math("sis"), number("sis", false), number("sis", true), "SIs"),
+          step2.row,
+          add(el("div", "gsqf-al-row gsqf-al-bar"), barBox),
+          step3.row,
+          step4.row,
         );
         table.setAttribute("role", "group");
         table.setAttribute("aria-label", "Algorithm 1 against the model-agnostic computation, with what each line produces");
-        for (const [line, on] of [[minus, true], [plus, false]]) {
-          line.addEventListener("pointerenter", () => { pointed = on; show(false); });
-          line.addEventListener("pointerleave", () => { pointed = false; show(false); });
-        }
+
+        // hover + click + keyboard toggle on line 1 (- vs +)
+        const bindLine1 = (rowEl, codeEl, isMinus) => {
+          codeEl.setAttribute("role", "button");
+          codeEl.setAttribute("tabindex", "0");
+          codeEl.setAttribute(
+            "aria-label",
+            isMinus
+              ? "Line 1, model-agnostic: all subsets of N. Click to toggle showing all N atoms on the molecule."
+              : "Line 1, GraphSHAP-IQ: union of receptive-field power sets. Click to show the largest receptive field on the molecule.",
+          );
+          const trigger = () => {
+            pinned = isMinus ? !pinned : false;
+            hovered = null;
+            show(false);
+          };
+          for (const child of rowEl.children) {
+            child.addEventListener("pointerenter", (ev) => {
+              if (ev.pointerType === "touch") return;
+              hovered = isMinus;
+              show(false);
+            });
+            child.addEventListener("pointerleave", (ev) => {
+              if (ev.pointerType === "touch") return;
+              hovered = null;
+              show(false);
+            });
+            child.addEventListener("click", trigger);
+          }
+          codeEl.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter" || ev.key === " ") {
+              ev.preventDefault();
+              trigger();
+            }
+          });
+        };
+        bindLine1(minus, minusEntry.code, true);
+        bindLine1(plus, plusEntry.code, false);
 
         const box = add(
           el("div", "gsqf-al"),
@@ -1535,23 +2693,37 @@
             ),
             add(el("div", "gsqf-al-sliders"), layersControl, orderControl, add(el("div", "gsqf-al-labels"), fieldLabel, allLabel)),
             add(el("div", "gsqf-al-art"), art),
+            hint,
           ),
           table,
           add(el("p", "gsqf-al-return"), el("strong", "", "Return:"), " MIs ", math("mg"), ", SIs ", math("phi"), "."),
         );
-        layer.append(box);
+        const nudge = indigoNudge(n, state.layers, c.choose);
+        layer.append(box, nudge);
 
         // the numbers and the field for l and k
         const show = (fade) => {
           const d = { calls: part.calls[state.layers - 1], largest: part.largest[state.layers - 1], focus: part.focus[state.layers - 1], field: new Set(part.field[state.layers - 1]) };
+          const allShown = showingAll();
+          const hasSavings = all > d.calls;
           for (const node of cells.all) setText(node, thousands(all), fade);
           for (const node of cells.calls) setText(node, thousands(d.calls), fade);
-          setText(cells.zero, all > d.calls ? thousands(all - d.calls) : "none", fade);
+          setText(cells.zero, hasSavings ? `${thousands(all - d.calls)} are 0` : "none zero", fade);
+          zeroWrap.classList.toggle("gsqf-al-has-zero", hasSavings);
           for (const node of cells.sis) setText(node, thousands(part.sis[state.order - 1]), fade);
           setText(fieldLabel.querySelector("strong"), String(d.largest), fade);
-          setText(pct, share(d.calls / all), fade);
+          const pctText = hasSavings
+            ? `${share(d.calls / all)} (${speedup(all, d.calls)} fewer calls)`
+            : "100% (no reduction at this depth)";
+          setText(pct, pctText, fade);
+          pct.classList.toggle("gsqf-al-pct-full", !hasSavings);
           fill.style.width = `${(100 * d.calls) / all}%`;
-          const inside = pointed ? new Set(range(n)) : d.field;
+          const fullCover = d.calls >= all && m.id !== "indigo";
+          nudge.hidden = !fullCover;
+          if (fullCover) {
+            nudge.firstChild.textContent = `All ${n} atoms fit in ${state.layers} ${state.layers === 1 ? "hop" : "hops"}. View Indigo (20 atoms) →`;
+          }
+          const inside = allShown ? new Set(range(n)) : d.field;
           glowAtoms.forEach((node, k) => node.classList.toggle("gsqf-al-on", inside.has(k)));
           m.bonds.forEach(([i, j], b) => {
             const on = inside.has(i) && inside.has(j);
@@ -1561,11 +2733,14 @@
           atoms.forEach((node, k) => node.classList.toggle("gsqf-faded", !inside.has(k)));
           frame.setAttribute("cx", pos[d.focus][0]);
           frame.setAttribute("cy", pos[d.focus][1]);
-          frame.classList.toggle("gsqf-al-off", pointed);
-          fieldLabel.classList.toggle("gsqf-al-off", pointed);
-          allLabel.classList.toggle("gsqf-al-off", !pointed);
-          minus.classList.toggle("gsqf-al-pointed", pointed);
-          art.setAttribute("aria-label", pointed ? `${m.name}: all ${n} atoms` : `${m.name}: the largest receptive field of ${state.layers} layers, ${d.largest} of ${n} atoms`);
+          frame.classList.toggle("gsqf-al-off", allShown);
+          fieldLabel.classList.toggle("gsqf-al-off", allShown);
+          allLabel.classList.toggle("gsqf-al-off", !allShown);
+          minus.classList.toggle("gsqf-al-pointed", allShown);
+          plus.classList.toggle("gsqf-al-dim", allShown);
+          minusEntry.code.setAttribute("aria-pressed", String(allShown));
+          plusEntry.code.setAttribute("aria-pressed", String(!allShown));
+          art.setAttribute("aria-label", allShown ? `${m.name}: all ${n} atoms` : `${m.name}: the largest receptive field of ${state.layers} layers, ${d.largest} of ${n} atoms`);
         };
         show(false);
       },
@@ -1587,10 +2762,21 @@
   });
 
   const hints = []; // the hints at the swipe that are on the page
+  let userSynced = false; // becomes true once the reader explicitly picks a molecule or question
+
+  // the molecule and question currently shown by `frame`: uses `spec.defaultMolecule` (e.g. Indigo
+  // for sparsity/budget figures) before the reader has explicitly chosen another molecule
+  function shownOf(frame) {
+    if (!userSynced && frame.spec?.defaultMolecule) {
+      const def = moleculeOf(frame.spec.defaultMolecule);
+      if (def) return { molecule: def.id, task: def.task };
+    }
+    return current;
+  }
 
   // a molecule chosen in a figure: the figure tells the page, with its molecule's own question
   function choose(id, frame) {
-    if (id === current?.molecule) return;
+    if (id === shownOf(frame)?.molecule) return;
     const task = moleculeOf(id).task;
     document.dispatchEvent(new CustomEvent(EVENT, { detail: { molecule: id, task, source: frame.figure } }));
   }
@@ -1646,7 +2832,7 @@
       stage.style.transform = dx ? `translateX(${dx}px)` : "";
       stage.style.opacity = dx ? String(1 - Math.min(0.6, Math.abs(dx) / stage.clientWidth)) : "";
     };
-    const at = () => MOLS.findIndex((m) => m.id === current.molecule);
+    const at = () => MOLS.findIndex((m) => m.id === shownOf(frame).molecule);
     stage.addEventListener(
       "touchstart",
       (event) => {
@@ -1739,8 +2925,19 @@
   }
 
   // what a figure reads for the molecule and the question shown
-  function contextOf(frame, shown = current) {
-    const base = { data, extra, part: extra?.[frame.name], molecules: MOLS, tasks: data.tasks, name: frame.name, figure: frame.figure, width: frame.width, redraw: () => render(frame, true) };
+  function contextOf(frame, shown = shownOf(frame)) {
+    const base = {
+      data,
+      extra,
+      part: extra?.[frame.name],
+      molecules: MOLS,
+      tasks: data.tasks,
+      name: frame.name,
+      figure: frame.figure,
+      width: frame.width,
+      redraw: () => render(frame, true),
+      choose: (id) => choose(id, frame),
+    };
     if (!frame.follows || !shown) return { ...base, molecule: null, task: null, own: null, ex: null };
     const m = moleculeOf(shown.molecule);
     const task = taskOf(shown.task) ?? taskOf(m.task);
@@ -1757,8 +2954,9 @@
     probe.inert = true;
     frame.stage.append(probe);
     let high = 0;
+    const active = shownOf(frame);
     for (const m of MOLS) {
-      const shown = m.id === current.molecule ? current : { molecule: m.id, task: m.task };
+      const shown = m.id === active.molecule ? active : { molecule: m.id, task: m.task };
       probe.replaceChildren();
       try {
         frame.spec.draw(probe, contextOf(frame, shown), { ...frame.state });
@@ -1788,9 +2986,14 @@
       layer.replaceChildren(el("p", "graphshapiq-explorer-figure-missing", stage.getAttribute("aria-label") ?? ""));
     }
     if (frame.follows) {
-      const m = moleculeOf(current.molecule);
-      const task = taskOf(current.task) ?? taskOf(m.task);
-      frame.label.replaceChildren(el("strong", "", m.name), el("span", "gsqf-question", `${task.label}?`));
+      const active = shownOf(frame);
+      const m = moleculeOf(active.molecule);
+      const task = taskOf(active.task) ?? taskOf(m.task);
+      if (frame.spec.topologyOnly) {
+        frame.label.replaceChildren(el("strong", "", m.name));
+      } else {
+        frame.label.replaceChildren(el("strong", "", m.name), el("span", "gsqf-question", `${task.label}?`));
+      }
       if (frame.shown.dataset.molecule !== m.id) {
         frame.shown.replaceChildren(tile(m));
         frame.shown.dataset.molecule = m.id;
@@ -1868,11 +3071,23 @@
     // the figure it was chosen in keeps its place on the screen, whatever the figures above it do
     document.addEventListener(EVENT, (event) => {
       const shown = known(event.detail);
-      if (!shown || (shown.molecule === current.molecule && shown.task === current.task)) return;
+      if (!shown) return;
+      const sameAsCurrent = shown.molecule === current.molecule && shown.task === current.task;
+      // Ignore the explorer's initial auto-broadcast on load when it matches the initial default,
+      // so figures with defaultMolecule stay on Indigo until the reader picks a molecule.
+      if (sameAsCurrent && (event.detail?.source == null || userSynced)) return;
+      const prev = new Map(frames.filter((f) => f.follows).map((f) => [f, shownOf(f)]));
+      userSynced = true;
       current = shown;
       const source = event.detail.source instanceof Element ? event.detail.source : null;
       const before = source?.getBoundingClientRect().top;
-      for (const frame of frames) if (frame.follows) render(frame, true);
+      for (const frame of frames) {
+        if (!frame.follows) continue;
+        const was = prev.get(frame);
+        const now = shownOf(frame);
+        const changed = frame.spec.topologyOnly ? was.molecule !== now.molecule : was.molecule !== now.molecule || was.task !== now.task;
+        if (changed) render(frame, true);
+      }
       if (source) window.scrollBy({ top: source.getBoundingClientRect().top - before, behavior: "instant" });
     });
   }

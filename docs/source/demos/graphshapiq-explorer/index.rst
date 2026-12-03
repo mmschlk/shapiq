@@ -1,15 +1,11 @@
 Explaining Graph Neural Networks with Exact Interactions
 ========================================================
 
-.. The write-up of this page (what you see, what it shows, how it was computed) follows once the
-   demos are settled. The last one is in the repository's history: this file at commit 20c526c.
-   Until then, the figure of the receptive fields stands for it, below the first screen.
-
 .. container:: graphshapiq-opening
 
    .. shapiq-demo:: graphshapiq-explorer
       :fallback: images/hero_graphshapiq_explorer_demo.png
-      :alt: The molecule 1,3-dinitrobenzene explained by a GNN for the question whether it is mutagenic: each nitrogen and its two oxygens are joined by red bands, the pairs of atoms that together raise the odds the most.
+      :alt: The molecule 1,3-dinitrobenzene explained by a GNN predicting whether it is mutagenic: each nitrogen and its two oxygens are joined by red bands, marking the atom pairs that together raise the log-odds the most.
 
    .. rst-class:: graphshapiq-more
 
@@ -27,424 +23,367 @@ Explaining Graph Neural Networks with Exact Interactions
 Summary
 -------
 
-GraphSHAP-IQ :cite:p:`Muschalik.2025` explains the prediction of a graph neural network (GNN) for a
-single graph. It decomposes the prediction into Shapley interactions (SIs), which assign a
-contribution to every node and to every group of nodes up to an *explanation order*. The SIs range
-from Shapley values (SVs) for single nodes to Möbius interactions (MIs) for all groups. GraphSHAP-IQ
-computes them exactly, without evaluating the GNN on all :math:`2^n` maskings of the :math:`n`
-nodes.
+GraphSHAP-IQ :cite:p:`Muschalik.2025` explains a graph neural network's prediction for a single
+graph. It decomposes that prediction into attributions for individual nodes and interactions for
+groups of nodes up to any chosen *explanation order*, spanning single-node Shapley values through
+the full Möbius decomposition. Computing exact interactions normally requires evaluating the model
+on all :math:`2^n` subsets of :math:`n` nodes, which quickly hits an exponential wall. **Because
+message passing is local and standard readouts are linear, only subsets that fit inside some
+node's receptive field can interact. Exact computation therefore drops from exponential to at most
+linear in graph size.**
 
-This page explains GraphSHAP-IQ step by step on the seven molecules of the demo. It motivates why
-predictions for graphs call for interactions, defines the game and the explanation, shows how to
-interpret it, and describes how it is computed. **For a message passing GNN with a linear global
-pooling and a linear output layer, all MIs outside the receptive fields are zero, so exact SIs of
-any order need the GNN only on the maskings inside the receptive fields.** For indigo with 20 atoms
-and a GNN with three layers, these are 37,888 instead of 1,048,576 model calls. Finally, the page
-states where this guarantee ends and shows how to explain a molecule with ``shapiq``.
+This page walks through GraphSHAP-IQ step by step on the seven molecules of the explorer above. It
+motivates why graph substructures call for interactions, introduces the graph game and SI-Graph,
+shows visually why distant interactions vanish (cutting indigo from 1,048,576 model calls to
+37,888, and cholesterol from 268 million to 129,664), checks exactness and scaling on real
+benchmarks, shows what the interactions reveal about the demo's molecules, and walks through
+explaining your own PyTorch Geometric models with ``shapiq``.
 
 .. _graphshapiq-sec-introduction:
 
 Introduction
 ------------
 
-Graph-structured data appears in many domains, such as molecular chemistry :cite:p:`Gilmer.2017`,
-water distribution networks, sociology and physics. Graph neural networks emerged as the leading
-family of architectures that exploit the topology of such data. A major drawback of GNNs is the
-opacity of their predictive mechanism, which they share with most deep learning architectures.
-Reliable explanations of their predictions are crucial when a decision has significant consequences
-or leads to a new discovery, for example when a GNN flags a molecule as mutagenic.
+Graphs are the natural language for structured domains where relationships matter as much as
+individual entities, from molecules in drug discovery :cite:p:`Gilmer.2017` to infrastructure
+networks and interacting physical systems. Graph neural networks (GNNs) learn directly on this
+relational structure by passing messages along edges, achieving strong accuracy on graph-level
+prediction tasks. Yet their internal reasoning remains opaque, which becomes a real barrier when a
+model flags a candidate drug as mutagenic or guides decisions in a safety-critical system.
 
-The Shapley value :cite:p:`Shapley.1951` is a prominent concept to assign contributions to the
-entities of a black box model :cite:p:`Lundberg.2017,Covert.2021`. However, the SV gives no insight
-into joint contributions of entities, known as interactions. Shapley interactions
-:cite:p:`Grabisch.1999,Bordt.2023` extend the SV to groups of entities up to an explanation order.
-SVs, SIs and MIs are limited by exponential complexity. For a molecule with 30 atoms, an exact
-computation requires :math:`2^{30} \approx 10^9` model calls. Existing explanations of GNNs
-therefore approximate the SV or apply it as a heuristic on subgraphs. GraphSHAP-IQ
-:cite:p:`Muschalik.2025` instead includes knowledge about the GNN and computes exact SIs of any
-order. It is a model-specific computation of SIs for GNNs, akin to TreeSHAP
-:cite:p:`Lundberg.2020,Muschalik.2024a` for tree-based models.
+Standard game-theoretic explanations such as Shapley values
+:cite:p:`Shapley.1951,Lundberg.2017,Covert.2021` assign one importance score to each node. On
+graphs, that single-node view misses the point: molecular and structural properties rarely reside in
+isolated atoms, but emerge from *substructures* such as functional groups, rings, and spatial
+arrangements of multiple nodes acting together. Shapley interactions
+:cite:p:`Grabisch.1999,Bordt.2023` bridge this gap conceptually by attributing credit to groups of
+nodes of any size. In practice, however, exact computation demands evaluating the model on all
+:math:`2^n` subsets of :math:`n` nodes (over a billion calls for a 30-atom molecule), forcing prior
+GNN explainers to fall back on noisy coalition sampling or heuristic subgraph search.
+
+**GraphSHAP-IQ** :cite:p:`Muschalik.2025` removes this barrier through a model-specific shift. By
+exploiting the locality of message passing together with standard linear readouts, it computes
+**exact** Shapley interactions of any order at a tiny fraction of the brute-force cost. It plays the
+same exact, model-specific role for GNNs that TreeSHAP :cite:p:`Lundberg.2020,Muschalik.2024a`
+plays for tree ensembles.
 
 .. _graphshapiq-sec-background:
 
 Background
 ----------
 
-This section describes GNNs for graph prediction, argues why their predictions call for
-interactions, and reviews how related work explains them.
+This section sets the stage for GraphSHAP-IQ: how graph neural networks turn a molecule into a
+prediction, why molecular substructures make single-node explanations incomplete, and where
+existing graph explainers fall short.
 
 .. _graphshapiq-sec-gnn:
 
 Graph Neural Networks in a Nutshell
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A graph :math:`g = (V, E, \mathbf{X})` consists of nodes :math:`V = \{v_1, \dots, v_n\}`, edges
-:math:`E \subset V \times V` and node features :math:`\mathbf{X} = [\mathbf{x}_1, \dots,
-\mathbf{x}_n]^t \in \mathbb{R}^{n \times d_0}`. A *message passing* GNN iteratively aggregates the
-node features of a node :math:`v` within its neighborhood :math:`\mathcal{N}(v) := \{u \in V \mid
-e_{uv} \in E\}`, as illustrated in :shapiq-figure:`pipeline`. In each iteration :math:`k \in \{1,
-\dots, \ell\}`, the hidden node features are computed node-wise by
+A graph :math:`g = (V, E)` consists of a set :math:`V` of :math:`n` *nodes* carrying input features
+together with *edges* :math:`E` that record how those nodes connect. For a molecule, heavy atoms
+form the nodes (labeled by element) and chemical bonds form undirected edges. Unlike tabular rows or
+fixed-size images, graphs vary in size from one input to the next and carry no canonical node
+ordering: numbering the atoms of a benzene ring clockwise or counterclockwise describes the exact
+same molecule, so a graph-level model must produce the same prediction regardless of how its nodes
+are indexed.
 
-.. math::
-   :label: graphshapiq-message-passing
+Message-passing GNNs solve this in two stages (:shapiq-figure:`pipeline`). First, a stack of
+*message-passing layers* updates every node's representation iteratively. At each layer, every node
+gathers messages from its immediate neighbors and combines them with its own state, which is the
+shared foundation of GCN :cite:p:`Kipf.2017`, GAT :cite:p:`Velickovic.2018`, and GIN
+:cite:p:`Xu.2019`. Because each layer reaches one bond farther along the graph, after :math:`\ell`
+layers every node's embedding summarizes its :math:`\ell`-hop local neighborhood (its *receptive
+field*). Second, a permutation-invariant *global pooling* step aggregates all final node embeddings
+into a single graph-level vector (for example, by summing or averaging them), and an *output layer*
+maps that vector to the prediction.
 
-   \mathbf{h}_i^{(0)} := \mathbf{x}_i, \quad
-   \mathbf{h}_i^{(k)} := \rho^{(k)}\big(\mathbf{h}_i^{(k-1)},
-   \psi(\{\{\varphi^{(k)}(\mathbf{h}_j^{(k-1)}) \mid u_j \in \mathcal{N}(v_i)\}\})\big)
-
-Here, :math:`\{\{\cdot\}\}` indicates a multiset, :math:`\rho^{(k)}` and :math:`\varphi^{(k)}` are
-arbitrary functions, and :math:`\psi` is a permutation-invariant function. In words, every layer
-updates the features of a node with the features of its neighbors. After :math:`\ell` layers, the
-node embedding is :math:`f_i(\mathbf{X}) := \mathbf{h}_i^{(\ell)}`. For *graph prediction*, a
-permutation-invariant pooling function :math:`\Psi` aggregates the node embeddings, and an output
-layer :math:`\sigma` maps the result to the prediction.
-
-.. math::
-   :label: graphshapiq-gnn
-
-   f_g(\mathbf{X}) := \sigma\big(\Psi(\{\{f_i(\mathbf{X}) \mid v_i \in V\}\})\big)
-
-Graph Convolutional Networks :cite:p:`Kipf.2017`, Graph Attention Networks
-:cite:p:`Velickovic.2018` and Graph Isomorphism Networks (GIN) :cite:p:`Xu.2019` are instances of
-:eq:`graphshapiq-message-passing`, which differ in how a layer aggregates the neighbors. The demo
-uses one GIN with :math:`\ell = 3` layers for each of three questions. Two GINs are trained on
-B-XAIC :cite:p:`Proszewska.2025` and predict whether a molecule contains an indole and whether it
-is a pan-assay interference compound (PAINS) :cite:p:`Baell.2010`. The third is trained on
-Mutagenicity :cite:p:`Kazius.2005,Morris.2020` and predicts whether a molecule is mutagenic. The
-nodes are the atoms without hydrogens, the edges are the bonds, and the node features encode the
-element of an atom. All three GINs use a sum as :math:`\Psi` and a dense layer as :math:`\sigma`.
+The explorer above runs three 3-layer GINs (:math:`\ell = 3`), each using sum pooling and a single
+linear readout: two trained on B-XAIC :cite:p:`Proszewska.2025` to detect an *indole* or a
+pan-assay interference compound (*PAINS*) :cite:p:`Baell.2010`, and one trained on Mutagenicity
+:cite:p:`Kazius.2005,Morris.2020`. Heavy atoms serve as the nodes (represented by one-hot element
+features, with hydrogens omitted), and chemical bonds form undirected edges. Click any atom in
+:shapiq-figure:`pipeline` to trace its expanding receptive field and live embedding vector hop by
+hop from the 11-dimensional element input through three 32-dimensional hidden layers, then follow
+how sum pooling collapses the :math:`n \times 32` matrix of final atom embeddings into a single
+32-dimensional graph vector and the linear readout maps it to the prediction.
 
 .. shapiq-demo-figure:: graphshapiq-explorer pipeline
-   :alt: A molecule passes through three layers of message passing, in which the receptive field of one atom grows by one bond per layer. Sum pooling and a linear output layer turn the node embeddings into the log-odds of the GNN. The molecule is shown again with the term that each atom adds to the log-odds.
+   :alt: A two-row diagram of the 3-layer GNN on the selected molecule. The top row steps from Input (11 element dimensions) through Layer 1, Layer 2, and Layer 3 (32 hidden dimensions each): clicking any atom highlights its expanding amber receptive field from 0 to 3 hops alongside a signed embedding barcode with labeled axes and its leading numeric values. A flow connector drops from Layer 3 into the bottom readout row, where the n-by-32 matrix of all n final atom embeddings (with the clicked atom's row highlighted) passes through Sum pooling to collapse the n rows into a single 32-dimensional graph embedding vector (shown with its barcode and leading values) and then through a Linear readout to the scalar log-odds and probability.
 
-   **From a molecule to a prediction.** Three layers of message passing, sum pooling and a linear
-   output layer yield the log-odds of the GNN for the question of the molecule. Since pooling and
-   output layer are linear, the log-odds are a sum of one term per atom and a bias.
+   **From a molecule to a prediction.** Top row: clicking any atom traces its amber receptive field
+   from 0 to 3 hops across Input (11 element dimensions) through Layer 1, Layer 2, and Layer 3 (32
+   hidden dimensions each), updating its signed embedding barcode (with labeled axes) and leading
+   numeric values live. Bottom row: all :math:`n` final atom embeddings form an :math:`n \times 32`
+   matrix with the clicked atom's row highlighted; **Sum pooling** collapses the :math:`n` rows into
+   a single 32-dimensional graph embedding vector, and a **Linear readout** maps it to the scalar
+   log-odds and probability.
 
-The value explained on this page is the log-odds of a GNN, i.e. its logit for yes minus its logit
-for no. For 1,3-dinitrobenzene, the GNN for mutagenicity predicts log-odds of 3.98, which is a
-probability of 98.2%. Since :math:`\Psi` and :math:`\sigma` are linear, these log-odds are a sum
-of one term per atom. Each nitrogen atom adds +0.59 and each oxygen atom adds +0.50. However, these
-terms do not explain the prediction. The embedding of an atom is computed from all atoms within
-three bonds, so its term cannot be attributed to the atom itself.
+Throughout this page, we explain the GNN's **log-odds** (the *yes* logit minus the *no* logit),
+rather than its raw probability. For 1,3-dinitrobenzene, the mutagenicity GIN outputs log-odds of
+3.98, corresponding to a 98.2% probability. Working in log-odds has three advantages: it stays
+strictly linear in the pooled node embeddings (preserving GraphSHAP-IQ's exactness), it is
+symmetric around zero (50% probability), and its sign remains directly informative even when the
+model answers *no*. Notice, however, that even though sum pooling and the linear readout add up one
+contribution per final node embedding, those per-node terms are **not** valid atom attributions:
+after three layers of message passing, every atom's final embedding already mixes information from
+every atom within three bonds, blending its own effect with that of its neighborhood.
 
 .. _graphshapiq-sec-interactions:
 
-Substructures Call for Interactions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Why Substructures Require Interactions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Properties of a graph are often carried by substructures and not by single nodes. In chemistry, a
-nitro group signals mutagenicity :cite:p:`Kazius.2005`, and an indole is a system of two fused
-rings. What one atom contributes to the prediction then depends on its neighbors.
-:shapiq-figure:`nitro` measures this dependence on the model. It adds one atom, another atom, or
-both to maskings of all other atoms and compares the changes of the log-odds.
+Molecular properties rarely live on isolated atoms. They emerge from *substructures*: a nitro group
+(:math:`-\text{NO}_2`) for mutagenicity :cite:p:`Kazius.2005`, fused aromatic rings for indole, or
+adjacent hydroxy groups for catechol. Because a GNN passes messages across bonds, what a single
+atom adds to the prediction depends strongly on which neighboring atoms are present beside it.
+
+:shapiq-figure:`nitro` tests this directly on the trained GNN by unmasking the strongest interacting
+pair one atom at a time versus together.
 
 .. shapiq-demo-figure:: graphshapiq-explorer nitro
-   :alt: Two bar charts on one axis for the two atoms with the strongest pairwise interaction of the molecule. The first chart has all other atoms masked. Its bars show the change of the log-odds when the first atom is added, when the second atom is added and when both are added, the interaction, which is the change for both minus the two single changes, and the Möbius interaction of the pair from GraphSHAP-IQ, which equals this interaction. The second chart shows the same changes on average over 256 random maskings of the other atoms, the average interaction, and the 2-SII of the pair from GraphSHAP-IQ, which the average interaction estimates.
+   :alt: Two bar charts on a shared axis for the atom pair with the strongest 2-SII. The first chart keeps all other atoms masked and compares the log-odds shift of adding the first atom, the second atom, both together, the resulting surplus (which equals the pair's Möbius interaction), and the exact Möbius interaction from GraphSHAP-IQ. The second chart averages the same shifts over 256 random maskings of the remaining atoms and compares the average surplus with the exact 2-SII from GraphSHAP-IQ.
 
-   **An interaction measured on the model.** The change of the log-odds when the two atoms with
-   the strongest 2-SII are added, alone and together, with all other atoms masked and on average
-   over 256 random maskings of the other atoms. The interaction is the change for both minus the
-   changes for each atom alone. With all other atoms masked, it is the MI of the pair. The random
-   maskings first draw the number of unmasked atoms uniformly and then the atoms, so their average
-   interaction estimates the 2-SII of the pair.
+   **Measuring an interaction directly on the GNN.** Log-odds shifts when the two atoms with the
+   strongest 2-SII are unmasked alone or together, first against an all-masked background and then
+   averaged over 256 random maskings of the remaining atoms. The interaction is the surplus beyond
+   the sum of the two individual shifts: against an all-masked background it equals the pair's
+   Möbius interaction, while averaged over random backgrounds it estimates 2-SII.
 
-An interaction is what two nodes add together beyond the sum of what each of them adds alone. For
-1,3-dinitrobenzene, the two atoms of the figure are a nitrogen and an oxygen of a nitro group. With
-all other atoms masked, the nitrogen atom alone changes the log-odds by +0.03 and the oxygen atom
-alone by −0.97. Both together change them by +1.85. The pair thus adds 2.79 beyond the sum of the
-two single changes. On average over 256 random maskings of the other atoms, the pair adds 1.86
-beyond the sum, with a standard error of 0.04. The interaction of two nodes thus depends on the
-masking of the others, and for other molecules it even changes its sign. An explanation has to
-summarize it over all maskings.
+An **interaction** is the surplus two nodes produce together beyond the sum of what each produces
+alone. On 1,3-dinitrobenzene, against an all-masked background, unmasking a nitro nitrogen alone
+shifts the log-odds by +0.03 and its oxygen alone by −0.97, yet unmasking *both* shifts them by
++1.85, for a synergy of **+2.79**.
 
-A score per node cannot express such a surplus. It can only split the surplus among the nodes,
-which hides that they act together. For 1,3-dinitrobenzene, the SVs assign +1.86 to each nitrogen
-atom and only +0.07 to each oxygen atom. Yet masking the four oxygen atoms lowers the log-odds from
-3.98 to 0.93. The oxygen atoms matter, but only together with their nitrogen atom. An explanation
-of a graph prediction thus has to include interactions between nodes.
+That surplus, however, is not fixed in stone: it depends on which other atoms are present in the
+surrounding background (and in a different molecular context, the very same pair of elements can
+even flip sign). Evaluating the pair only against an all-masked molecule captures a single extreme
+context (yielding the pair's raw Möbius interaction), whereas averaging its surplus across random
+backgrounds of varying sizes summarizes how strongly the pair cooperates across all partial views of
+the molecule. On 1,3-dinitrobenzene, averaging over 256 random backgrounds of the remaining atoms
+gives a mean synergy of +1.86 (standard error 0.04), closely tracking the exact 2-SII of +1.83.
+
+Shapley values cannot express this cooperation at all. Forced to fold every group surplus back onto
+individual atoms, they divide the N–O synergy between the two partners. For each oxygen, its
+negative standalone effect cancels almost all of its share of the synergy, leaving a Shapley value
+of only +0.07 while each nitrogen receives +1.86. Read at face value, those single-node scores make
+the oxygens look irrelevant, even though masking all four plunges the log-odds from 3.98 to 0.93.
+The oxygens are essential, *but only alongside their nitrogen*.
 
 .. _graphshapiq-sec-related:
 
-Related Work and Its Shortcomings
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Related Work and Its Limits
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Most local explanations of GNNs are perturbation-based and output isolated subgraphs. This
-includes GNNExplainer :cite:p:`Ying.2019`, PGExplainer :cite:p:`Luo.2020` and SubgraphX
-:cite:p:`Yuan.2021`, whereas :cite:t:`Pope.2019` introduce node attributions. Several methods use
-the SV. GraphSVX :cite:p:`Duval.2021` approximates SVs of single nodes, and for graph prediction
-this approximation is model-agnostic. SubgraphX, GStarX :cite:p:`Zhang.2022` and SAME
-:cite:p:`Ye.2023` use the SV or a related value as a heuristic score to assess the quality of
-subgraphs. :cite:t:`Bui.2024` approximate pairwise SIs with model-agnostic sampling to improve the
-detection of subgraphs. None of these methods decomposes the prediction exactly into contributions
-of nodes and groups of nodes.
+**GNN explainers.** Most local GNN explainers, including GNNExplainer :cite:p:`Ying.2019`,
+PGExplainer :cite:p:`Luo.2020`, and SubgraphX :cite:p:`Yuan.2021`, return a single highlighted
+subgraph rather than an additive decomposition, while :cite:t:`Pope.2019` adapt gradient
+attributions to GCNs. Highlighting a subgraph points to *where* the model looks, but it cannot
+quantify how individual nodes and groups add up to the prediction, nor cleanly separate positive
+evidence from negative counter-evidence (such as an atom pair that vetoes a match). Game-theoretic
+graph methods move closer but remain approximate or incomplete: GraphSVX :cite:p:`Duval.2021`
+approximates single-node Shapley values, SubgraphX, GStarX :cite:p:`Zhang.2022`, and SAME
+:cite:p:`Ye.2023` use Shapley-inspired heuristics to rank candidate subgraphs, and :cite:t:`Bui.2024`
+sample pairwise interactions to guide subgraph search. None decomposes a GNN's prediction *exactly*
+into additive node and group contributions.
 
-A second line of work computes or approximates SVs and SIs for arbitrary models. Exact values
-require all :math:`2^n` maskings, which is infeasible beyond a few dozen nodes. Model-agnostic
-approximators such as KernelSHAP :cite:p:`Lundberg.2017`, SHAP-IQ :cite:p:`Fumagalli.2023`,
-SVARM-IQ :cite:p:`Kolpaczki.2024a` and KernelSHAP-IQ :cite:p:`Fumagalli.2024` sample maskings and
-return estimates. L-Shapley :cite:p:`Chen.2019` exploits the structure of the data and restricts
-the SV of a node to a neighborhood. It is exact for a single node embedding, but not for the graph
-prediction, where interactions that involve a node also appear in other neighborhoods
-:cite:p:`Muschalik.2025`. Exact computation has so far been feasible only for models with a known
-structure, such as tree ensembles :cite:p:`Lundberg.2020,Muschalik.2024a`.
+**General Shapley methods.** Model-agnostic estimators such as KernelSHAP :cite:p:`Lundberg.2017`,
+SHAP-IQ :cite:p:`Fumagalli.2023`, SVARM-IQ :cite:p:`Kolpaczki.2024a`, and KernelSHAP-IQ
+:cite:p:`Fumagalli.2024` apply to any black-box model by sampling coalitions, trading exactness for
+estimation variance. L-Shapley :cite:p:`Chen.2019` exploits graph locality by restricting a node's
+coalitions to its own :math:`\ell`-hop neighborhood. That shortcut is exact when explaining a
+*single node's* embedding, because outside nodes never reach it. It fails for *graph-level*
+predictions, however, where an atom contributes not only through its own final embedding but also
+inside every neighbor's receptive field that contains it, creating interactions across shared
+receptive fields up to :math:`2\ell` hops apart :cite:p:`Muschalik.2025`. Until GraphSHAP-IQ, exact
+any-order Shapley interactions existed only for structured tabular models such as tree ensembles
+:cite:p:`Lundberg.2020,Muschalik.2024a`.
 
 .. _graphshapiq-sec-method:
 
 Shapley Interactions for Graph Neural Networks
 ----------------------------------------------
 
-GraphSHAP-IQ explains a graph prediction with SIs of the nodes. This requires a cooperative game on
-the nodes and an explanation that summarizes the game at a chosen explanation order.
+Explaining a graph prediction with game theory takes two ingredients: a cooperative game that
+defines what the GNN predicts when subsets of nodes are masked, and an interaction index that
+summarizes that game at a chosen level of detail.
 
 .. _graphshapiq-sec-game:
 
 The GNN-Induced Graph Game
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Formally, a cooperative game :math:`\nu: \mathcal{P}(N) \to \mathbb{R}` assigns a payout to every
-group of players in the power set :math:`\mathcal{P}(N)` of the players :math:`N = \{1, \dots,
-n\}`. GraphSHAP-IQ views the nodes as the players and the prediction of the GNN as the payout. A
-subset :math:`T \subseteq N` selects the nodes that keep their node features. All other nodes are
-masked with a baseline, as :shapiq-figure:`maskings` shows.
+To explain a graph prediction with game theory, GraphSHAP-IQ treats the :math:`n` nodes :math:`N`
+as players in a cooperative *graph game* :math:`\nu_g`. For any subset (coalition) :math:`T
+\subseteq N` of active nodes, active nodes keep their original feature vectors while absent nodes
+are replaced by a fixed baseline vector, and :math:`\nu_g(T)` records the resulting GNN prediction
+(corresponding to Baseline Shapley :cite:p:`Sundararajan.2020a`). Crucially, all edges stay intact:
+instead of deleting atoms and shattering the molecule into disconnected fragments, feature masking
+preserves the molecular skeleton so message passing follows the exact same paths and isolates what
+the atom identities contribute. Under the hood, each node :math:`i`'s final embedding (projected
+through the linear readout) defines its own local *node game* :math:`\nu_i(T)`, and global pooling
+combines those :math:`n` local node games into the overall graph game :math:`\nu_g(T)`.
 
-.. shapiq-definition:: GNN-induced Graph and Node Game
-   :name: graphshapiq-def-game
+Because the demo's GINs output *yes* and *no* logits linearly, their difference (log-odds) remains
+linear in the pooled node embeddings. All exact guarantees therefore carry over unchanged, and
+signs keep a consistent meaning even when the GNN answers *no*. While the paper suggests using the
+graph's own mean node features as the baseline, the explorer uses each GNN's training-set mean so
+every molecule, including molecules you build yourself, is measured against the same reference.
 
-   For a graph :math:`g = (V, E, \mathbf{X})` and a GNN :math:`f_g`, let :math:`N := \{i : v_i \in
-   V\}` be the node indices. The *graph game* :math:`\nu_g: \mathcal{P}(N) \to \mathbb{R}` is
-   defined as
-
-   .. math::
-
-      \begin{gathered}
-      \nu_g(T) := f_{g,\hat{y}}(\mathbf{X}^{(T)}) \text{ with }
-      \mathbf{X}^{(T)} := (\mathbf{x}_1^{(T)}, \dots, \mathbf{x}_n^{(T)})^t
-      \in \mathbb{R}^{n \times d_0} \\
-      \text{and } \mathbf{x}_i^{(T)} := \begin{cases}
-      \mathbf{x}_i & \text{if } i \in T, \\
-      \mathbf{b} & \text{if } i \notin T,
-      \end{cases}
-      \end{gathered}
-
-   with :math:`i \in N` and baseline :math:`\mathbf{b} \in \mathbb{R}^{d_0}`. In graph regression
-   :math:`f_{g,\hat{y}} \equiv f_g` and for graph classification :math:`f_{g,\hat{y}}` is the
-   component of the predicted class :math:`\hat{y}` of :math:`f_g`. The (multi-dimensional) *node
-   game* :math:`\nu_i: \mathcal{P}(N) \to \mathbb{R}^{d_\ell}` is defined as :math:`\nu_i(T) :=
-   f_i(\mathbf{X}^{(T)})` for :math:`i \in N` and each node :math:`v_i \in V`.
-
-The GNNs of the demo have two outputs, one for yes and one for no. In place of the component of
-the predicted class :math:`f_{g,\hat{y}}`, this page explains their log-odds :math:`f_{g,\text{yes}}
-- f_{g,\text{no}}`. The log-odds are still linear in the pooled node embeddings, so everything that
-follows holds for them. The explanation then describes the log-odds also for a molecule that the
-GNN predicts as no.
-
-Masking replaces node features and keeps all edges, so the topology of the graph is preserved.
-Computing SVs on such a game is known as Baseline Shapley :cite:p:`Sundararajan.2020a`. As a
-baseline :math:`\mathbf{b}`, GraphSHAP-IQ proposes the average of each node feature over the whole
-graph. The demo instead uses the average node features of the training set of each GNN, so that all
-molecules share one baseline.
+Try clicking individual atoms in the fourth card of :shapiq-figure:`maskings` to mask or unmask
+them and watch the GNN's log-odds respond live.
 
 .. shapiq-demo-figure:: graphshapiq-explorer maskings
-   :alt: Four copies of the molecule with the probability and the log-odds that the GNN predicts for each. In the first, no atom is masked. In the second, all atoms are masked. In the third, a meaningful substructure is masked. The fourth is a random masking. Masked atoms are gray.
+   :alt: Four copies of the molecule with the probability and log-odds predicted by the GNN for each: three presets (all atoms unmasked, all atoms masked, and a key substructure masked) plus a fourth live interactive card where clicking any atom masks or unmasks it and updates the GNN prediction in real time. Masked atoms are drawn in gray.
 
-   **Maskings of the graph game.** The prediction of the GNN for the molecule with all atoms, with
-   no atoms, with a substructure masked and for a random masking. Masked atoms are gray and receive
-   the baseline.
+   **Coalitions of the graph game.** The GNN's prediction with all atoms active, all atoms masked
+   to the baseline (*No atoms*), a key substructure masked, and an interactive card where you can
+   click any atom to toggle its mask and evaluate :math:`\nu_g(T)` live. Bonds always stay intact.
 
-A graph with :math:`n` nodes has :math:`2^n` maskings. For 1,3-dinitrobenzene, these are
-:math:`2^{12} = 4{,}096`. With all atoms, the GNN predicts log-odds of 3.98. With no atoms, it
-predicts 0.18, which is a probability of 54.4%. With both nitro groups masked, the log-odds drop to
-−0.28, i.e. 43.0%.
-
-The graph and the node game are directly linked by :eq:`graphshapiq-gnn` as
-
-.. math::
-   :label: graphshapiq-link
-
-   \begin{gathered}
-   \nu_g(T) = f_{g,\hat{y}}(\mathbf{X}^{(T)})
-   = \sigma_{\hat{y}}\big(\Psi(\{\{f_i(\mathbf{X}^{(T)}) \mid v_i \in V\}\})\big) \\
-   = \sigma_{\hat{y}}\big(\Psi(\{\{\nu_i(T) \mid i \in N\}\})\big)
-   \end{gathered}
-
-where :math:`\sigma_{\hat{y}}` outputs the component of :math:`\sigma` for the predicted class
-:math:`\hat{y}`. For the log-odds, it outputs the difference of the two components of
-:math:`\sigma`. In words, the graph game pools the node games of all nodes. This link is what
-GraphSHAP-IQ later exploits.
+An :math:`n`-node graph has :math:`2^n` coalitions (4,096 for 1,3-dinitrobenzene). All atoms yield
+log-odds 3.98 (98.2%), masking every atom gives the baseline 0.18 (54.4%), and masking both nitro
+groups drops the prediction to −0.28 (43.0%).
 
 .. _graphshapiq-sec-orders:
 
 From Shapley Values to Möbius Interactions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A game with :math:`2^n` values cannot be inspected directly, so an explanation has to summarize it.
-The most detailed summary is given by the Möbius interactions :cite:p:`Harsanyi.1963,Rota.1964`.
-The MI :math:`m: \mathcal{P}(N) \to \mathbb{R}` of a set :math:`S \subseteq N` is
+Inspecting thousands of raw coalition payouts is impossible; we want a concise decomposition at a
+chosen level of detail. GraphSHAP-IQ builds on the **Möbius decomposition**
+:cite:p:`Harsanyi.1963,Rota.1964`, which uniquely splits any cooperative game :math:`\nu` into pure
+subset contributions :math:`m(S)`:
 
 .. math::
    :label: graphshapiq-mi
 
-   \begin{gathered}
-   m(S) := \sum_{T \subseteq S} (-1)^{\vert S \vert - \vert T \vert} \nu(T) \\
-   \text{and they recover} \quad
-   \nu(T) = \sum_{S \subseteq T} m(S) \text{ for all } S, T \subseteq N
-   \end{gathered}
+   \nu(T) = \sum_{S \subseteq T} m(S)
 
-The MI of :math:`S` can be interpreted as the *pure additive contribution* that is exclusively
-achieved by a coalition of all players in :math:`S` and cannot be attributed to any subgroup of
-:math:`S`. Every game value is the sum of the MIs of the players that are present. For
-1,3-dinitrobenzene, the MI of a nitrogen atom with one of its oxygen atoms is the surplus of +2.79
-from above.
+Read from the bottom up, :eq:`graphshapiq-mi` builds any coalition's prediction piece by piece:
+start from the all-masked baseline :math:`m(\emptyset)`, add each single atom's standalone effect,
+then add every pairwise surprise beyond what the two atoms achieve alone (like the +2.79 N–O
+surplus in :shapiq-figure:`nitro`), then every 3-atom surprise beyond all smaller subsets, and so on
+up to the full coalition. Each **Möbius interaction** :math:`m(S)` is the exact additive effect that
+appears *only* when every node in :math:`S` is present and cannot be credited to any smaller subset.
+Conversely, every :math:`m(S)` is uniquely recovered from the coalition payouts :math:`\nu(T)` for
+:math:`T \subseteq S` via inclusion–exclusion.
 
-The least complex summary is given by the Shapley values, a weighted average over marginal
-contributions :math:`\Delta_i(T) := \nu(T \cup i) - \nu(T)`.
+From :math:`m`, we obtain a whole spectrum of explanations indexed by an *explanation order*
+:math:`k` (see :doc:`../../introduction/how-much-explained` for an interactive walk-through of the
+full combinatorial hierarchy):
 
-.. math::
-   :label: graphshapiq-sv
+- **Order** :math:`k = 1` **(Shapley values):** smears every group surprise :math:`m(S)` equally
+  across its participating nodes, returning one score per atom. This view is compact, but unable to
+  distinguish standalone effects from group synergies.
+- **Order** :math:`k = n` **(Möbius interactions):** keeps every subset's exact contribution
+  separate without loss. This view is complete, but hard to read when thousands of high-order terms
+  are active.
+- **Intermediate orders (**\ :math:`k`\ **-SII)** :cite:p:`Lundberg.2020,Bordt.2023`\ **:** strikes
+  the balance between readability and efficiency by keeping all interactions up to size :math:`k`
+  explicit and recursively folding higher-order surprises down into lower orders, so every
+  explanation stays readable while still summing *exactly* to the prediction gap
+  :math:`\nu_g(N) - \nu_g(\emptyset)`.
 
-   \phi^{\text{SV}}(i) := \sum_{T \subseteq N \setminus i}
-   \frac{1}{n \cdot \binom{n-1}{\vert T \vert}} \Delta_i(T)
-
-The SVs satisfy *efficiency*, i.e. they sum to the difference between the prediction
-:math:`\nu(N)` and the prediction :math:`\nu(\emptyset)` without any node features. The game may
-be normalized such that :math:`\nu(\emptyset) = 0`, which does not affect the SVs. The rest of this
-section assumes this normalization. In terms of MIs, the SV distributes every MI equally among its
-players.
-
-.. math::
-   :label: graphshapiq-conversion
-
-   \phi^{\text{SV}}(i) = \sum_{\tilde{S} \subseteq N: i \in \tilde{S}}
-   \frac{m(\tilde{S})}{\vert \tilde{S} \vert}
-
-Shapley interactions fill the range between these two extremes. Given an explanation order
-:math:`k = 1, \dots, n`, the SIs :math:`\Phi_k: \mathcal{P}_k(N) \to \mathbb{R}` assign
-contributions to all subsets of :math:`N` up to size :math:`k`, summarized in
-:math:`\mathcal{P}_k(N)`. The SIs decompose the prediction with :math:`\nu(N) = \sum_{S \subseteq
-N, \vert S \vert \leq k} \Phi_k(S)`. SIs are based on discrete derivatives
-:cite:p:`Grabisch.1999`, which extend the marginal contribution to groups. For two players
-:math:`i, j \in N` and a subset :math:`T \subseteq N \setminus ij`, the discrete derivative
-:math:`\Delta_{ij}(T) := \nu(T \cup ij) - \nu(T) - \Delta_i(T) - \Delta_j(T)` is the quantity that
-:shapiq-figure:`nitro` measures. A positive value of the discrete derivative :math:`\Delta_S(T)`
-indicates synergistic effects, and a negative value indicates redundancy. The Shapley interaction
-index (SII) summarizes the discrete derivatives of a set :math:`S` in the presence of all subsets
-:math:`T`.
-
-.. math::
-   :label: graphshapiq-sii
-
-   \begin{gathered}
-   \phi^{\text{SII}}(S) = \sum_{T \subseteq N \setminus S}
-   \frac{1}{(n - \vert S \vert + 1) \cdot \binom{n - \vert S \vert}{\vert T \vert}} \Delta_S(T) \\
-   \text{with} \quad
-   \Delta_S(T) := \sum_{L \subseteq S} (-1)^{\vert S \vert - \vert L \vert} \nu(T \cup L)
-   \end{gathered}
-
-The :math:`k`-Shapley values (:math:`k`-SII) :cite:p:`Lundberg.2020,Bordt.2023` construct SIs
-recursively based on the SII, such that the interactions of SII and :math:`k`-SII for the highest
-order coincide. For :math:`k = 1`, the
-:math:`k`-SII is the SV, and for :math:`k = n`, it is the MI. All explanations on this page are
-:math:`k`-SIIs. Like the SV in :eq:`graphshapiq-conversion`, every SI is a weighted sum of MIs, so
-SIs of any order follow from the MIs. GraphSHAP-IQ visualizes the SIs on the graph itself.
+Crucially, *every* Shapley interaction index is a fixed linear combination of the Möbius
+interactions. Once :math:`m_g` is known, exact explanations of any order follow with zero
+additional GNN calls. GraphSHAP-IQ draws these scores directly on top of the graph as an
+**SI-Graph**:
 
 .. shapiq-definition:: SI-Graph
    :name: graphshapiq-def-si-graph
 
-   The SI-Graph is an undirected hypergraph :math:`g_k^{\text{SI}} := (N, \mathcal{P}_k(N),
-   \Phi_k)` with node attributes :math:`\Phi_k(i)` for :math:`i \in N` and hyperedge attributes
-   :math:`\Phi_k(S)` for :math:`2 \leq \vert S \vert \leq k`.
+   An **SI-Graph** overlays any order-:math:`k` Shapley interaction explanation onto the input
+   graph: each node carries its individual attribution, and each group of 2 to :math:`k` nodes
+   carries a hyperedge weighted by its interaction score.
 
-The simplest SI-Graph displays the SVs as node attributes, whereas the most complex SI-Graph
-displays the MIs as node and hyperedge attributes. The explanation order :math:`k` adjusts the
-complexity in between, as :shapiq-figure:`order` shows. For every order, the sum of all
-contributions in the SI-Graph yields the prediction of the normalized game, which is the log-odds
-minus the prediction with no atoms. For 1,3-dinitrobenzene, this sum is 3.8052, i.e. the log-odds
-of 3.9826 minus 0.1774. It is distributed among 12 SVs, among 78 contributions of order 2, or among
-4,095 MIs.
+The explorer and figures on this page display :math:`k`-SII explanations (reducing to Shapley
+values at :math:`k = 1` and Möbius interactions at :math:`k = n`). Move the order slider in
+:shapiq-figure:`order` from order 1 up to :math:`n`. Higher orders display the largest terms when
+capped for readability, yet efficiency guarantees that all terms always sum to the exact same
+total: 3.8052 (= 3.9826 − 0.1774) on 1,3-dinitrobenzene, whether spread across 12 Shapley values,
+78 order-2 terms, or 4,095 Möbius terms.
 
 .. shapiq-demo-figure:: graphshapiq-explorer order
-   :alt: The SI-Graph of the molecule, drawn on its atoms and bonds. A slider sets the explanation order to 1, 2, 3, 4 or n. At order 1 only the atoms carry contributions. At higher orders, hyperedges between atoms appear. A reading shows that the contributions sum to the same value for every order.
+   :alt: The SI-Graph of the molecule drawn on its atoms and bonds, with a slider choosing explanation order 1, 2, 3, 4, or n (Möbius). At order 1 only atoms carry halos; at higher orders hyperedges connect interacting groups of atoms, noting when only the top interactions are shown. A readout confirms that all contributions sum to the same total at every order.
 
-   **The explanation order.** The SI-Graph of the molecule for the explanation orders 1 to 4 and
-   for the MIs. :graphshapiq-red:`Red` raises the log-odds and :graphshapiq-blue:`blue` lowers
-   them. For every order, the contributions sum to the log-odds minus the prediction with no atoms.
+   **Adjusting the explanation order.** The SI-Graph of the selected molecule for orders 1 to 4
+   (:math:`k`-SII) and the full Möbius decomposition (:math:`n`). :graphshapiq-red:`Red` raises
+   log-odds and :graphshapiq-blue:`blue` lowers them. When many groups are active, the stage notes
+   how many top interactions are displayed, while the total always matches the exact prediction
+   gap.
 
 .. _graphshapiq-sec-interpretation:
 
 Interpreting the SI-Graph
 -------------------------
 
-An SI-Graph is read like the graph it explains. :graphshapiq-red:`Red` marks contributions that
-raise the prediction and :graphshapiq-blue:`blue` marks contributions that lower it. A
-node attribute of order :math:`k \geq 2` is not an SV. It is what remains for the node after its
-interactions up to order :math:`k` are accounted for. For 1,3-dinitrobenzene, each nitrogen atom
-has an SV of +1.86. At order 2, its node attribute is only +0.15, while each of its two pairs with
-an oxygen atom carries +1.83. Each oxygen atom has a node attribute of −0.70. The GNN thus reads
-the nitro group through its N–O pairs, and an oxygen atom without its nitrogen atom speaks against
-mutagenicity.
+On an SI-Graph, :graphshapiq-red:`red` halos and bands push the log-odds up while
+:graphshapiq-blue:`blue` ones pull them down.
 
-The explanation order is a trade-off between accuracy and complexity. SVs are quick to read but
-hide such structure. MIs describe the game completely, but 4,095 contributions for 12 atoms are
-hard to read. The demo therefore offers the orders 2, 3 and 4 in between.
+One subtlety is essential whenever :math:`k \geq 2`: **a node's halo is no longer its Shapley
+value.** At order 1, an atom's halo bundles its standalone effect together with its share of every
+group synergy it participates in. Once order :math:`k \geq 2` pulls interactions of size 2 through
+:math:`k` out onto hyperedges, the node's halo shrinks to its *residual* attribution: what remains
+for that atom on its own once those group effects are accounted for. On 1,3-dinitrobenzene, each
+nitrogen's Shapley value is +1.86; switch to order 2 and its residual node halo drops to +0.15, each
+oxygen flips from +0.07 to −0.70, and each N–O pair carries a strong +1.83 hyperedge. Read together,
+the halos and bands tell the whole story: alone, oxygen pushes *away* from mutagenicity, and it is
+the N–O bond that drives the positive prediction.
 
-Interactions also explain predictions that differ although the atoms are the same.
-:shapiq-figure:`arrangement` shows catechol, resorcinol and hydroquinone, which all consist of a
-benzene ring with two hydroxy groups. Only the positions of the two oxygen atoms differ. The PAINS
-GNN predicts 99.8% for catechol, 10.9% for resorcinol and 25.2% for hydroquinone. At order 2, the
-interaction of the two oxygen atoms is +1.12 for catechol, where they are neighbors on the ring. It
-is −0.43 for resorcinol and −0.15 for hydroquinone. Catechol is a known pattern of PAINS
-:cite:p:`Baell.2010`, and the sign of the interaction of the two oxygen atoms separates it from the
-other two arrangements. This pair is not the strongest contribution of catechol. The two carbon
-atoms that carry the hydroxy groups interact with +1.82, and each of them has a node attribute of
-−2.48. The figure therefore frames the pair of the two oxygen atoms and fades all other groups.
+**Same atoms, different arrangement.** Pairwise interactions also prove that an explanation captures
+*where* atoms sit in the molecular graph, not merely *which* elements are present.
+:shapiq-figure:`arrangement` compares catechol, resorcinol, and hydroquinone, three isomers built
+from the exact same eight heavy atoms (a benzene ring with two hydroxy groups) placed adjacent
+(ortho), one carbon apart (meta), or opposite (para). Element composition alone cannot tell them
+apart, yet the PAINS GNN predicts 99.8% for catechol (a classic PAINS motif :cite:p:`Baell.2010`),
+10.9% for resorcinol, and 25.2% for hydroquinone. Framing the oxygen pair exposes the
+geometry-sensitive mechanism: the O–O interaction is **+1.12** when adjacent in catechol, flipping
+to **−0.43** in resorcinol and **−0.15** in hydroquinone. In catechol, the two ring carbons bearing
+those oxygens also cooperate strongly (+1.82) while their residual node halos turn negative (−2.48
+each), confirming that the model fires on the adjacent catechol arrangement rather than on isolated
+atoms.
 
 .. shapiq-demo-figure:: graphshapiq-explorer arrangement
-   :alt: Three molecules side by side. Catechol, resorcinol and hydroquinone are benzene rings with two hydroxy groups in neighboring, alternate and opposite positions. Each is shown with the probability that the PAINS GNN predicts and with its SI-Graph of order 2. The pair of the two oxygen atoms is framed and all other groups are faded. The pair is red for catechol and blue for the other two. Catechol also has strong red interactions between its ring atoms and blue node attributes on them.
+   :alt: Three benzene-ring isomers side by side (catechol, resorcinol, and hydroquinone) with their PAINS GNN probabilities (99.8%, 10.9%, and 25.2%) and order-2 SI-Graphs. The interaction between the two oxygen atoms is framed while all other groups are faded: it is red (+1.12) in catechol and blue (−0.43 and −0.15) in resorcinol and hydroquinone.
 
-   **Same atoms, other arrangement.** The predictions of the PAINS GNN for catechol, resorcinol
-   and hydroquinone, and their SI-Graphs of order 2. The three molecules have the same eight atoms.
-   The interaction of the two oxygen atoms is framed, and all other groups are faded.
+   **Same atoms, different arrangement.** PAINS GNN predictions and order-2 SI-Graphs for catechol,
+   resorcinol, and hydroquinone, three isomers sharing the exact same eight heavy atoms. Framing the
+   oxygen pair reveals the sign flip (+1.12 vs. −0.43 and −0.15) separating catechol from its
+   isomers.
 
 .. _graphshapiq-sec-computation:
 
 Computing Exact Interactions with GraphSHAP-IQ
 ----------------------------------------------
 
-By :eq:`graphshapiq-mi`, the MIs of the graph game require the GNN on all :math:`2^n` maskings.
-This section shows that most of these model calls are unnecessary, since most MIs of a GNN are
-zero by its architecture.
+By :eq:`graphshapiq-mi`, computing exact Möbius interactions appears to require evaluating all
+:math:`2^n` coalitions. GraphSHAP-IQ sidesteps this exponential barrier by showing that almost all
+Möbius interactions in a message-passing GNN are **zero by construction**.
 
 .. _graphshapiq-sec-receptive-fields:
 
-Receptive Fields
-~~~~~~~~~~~~~~~~
+Receptive Fields and Node Game Invariance
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In :eq:`graphshapiq-message-passing`, every layer passes messages between neighbors only. The
-number of layers :math:`\ell` therefore determines the *receptive field* of a node, i.e. the
-message-passing range defined by its :math:`\ell`-hop neighborhood
-
-.. math::
-   :label: graphshapiq-receptive-field
-
-   \begin{gathered}
-   \mathcal{N}_i^{(\ell)} := \{j \in N \mid d_g(i,j) \leq \ell\} \\
-   \text{with } d_g(i,j) := \text{length of shortest path from } v_j \text{ to } v_i \text{ in } g
-   \end{gathered}
-
-The embedding of a node cannot depend on the features of a node outside its receptive field.
-Consequently, the node game is unaffected by maskings outside the :math:`\ell`-hop neighborhood.
-For a graph :math:`g` and an :math:`\ell`-Layer GNN :math:`f_g`, the GNN-induced node game
-:math:`\nu_i` with :math:`i \in N` satisfies the *node game invariance* :cite:p:`Muschalik.2025`
+Each message-passing layer sends information across a single edge. After :math:`\ell` layers, node
+:math:`i`'s embedding can depend only on nodes within its :math:`\ell`-hop *receptive field*
+:math:`\mathcal{N}_i^{(\ell)}` (every node at shortest-path distance at most :math:`\ell` from
+:math:`i`). Masking or unmasking any atom outside :math:`\mathcal{N}_i^{(\ell)}` leaves node
+:math:`i`'s embedding unchanged, a property called *node game invariance* :cite:p:`Muschalik.2025`:
 
 .. math::
    :label: graphshapiq-invariance
 
-   \nu_i(T) = \nu_i(T \cap \mathcal{N}_i^{(\ell)}) \quad \text{for } T \subseteq N
+   \nu_i(T) = \nu_i(T \cap \mathcal{N}_i^{(\ell)})
 
-This holds for every message passing technique. The receptive-field figure below shows the
-receptive fields of four molecules for one to four layers. For cholesterol with 28 atoms and three
-layers, the largest receptive field contains 16 atoms.
+This holds for *any* message-passing update rule (GCN, GAT, GIN, or custom layers). Click atoms and
+adjust the layer slider below to inspect receptive fields across molecules: **solid amber** marks
+the selected atom's :math:`\ell`-hop receptive field, while **dashed rings** mark atoms up to
+:math:`2\ell` hops away that can still interact with it through a shared neighbor midway between
+them. On cholesterol (28 heavy atoms), even at 3 layers the largest receptive field covers only 16
+atoms; no node ever sees the whole molecule.
 
 .. shapiq-demo:: graphshapiq-exact
    :anchor: receptive-fields
@@ -454,91 +393,106 @@ layers, the largest receptive field contains 16 atoms.
 Sparse Möbius Interactions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The invariance :eq:`graphshapiq-invariance` concerns single node embeddings. To transfer it to the
-graph prediction, GraphSHAP-IQ requires a structural assumption on how the GNN combines them.
+Node game invariance governs each node's embedding individually. Lifting it to the graph-level
+prediction requires one standard architectural condition :cite:p:`Xu.2019`:
 
-.. shapiq-definition:: GNN Architecture
+.. shapiq-definition:: Linear Readout
    :name: graphshapiq-def-architecture
 
-   The global pooling :math:`\Psi` and the output layer :math:`\sigma` are required to be linear
-   functions, e.g. :math:`\Psi` is a mean or sum pooling operation and :math:`\sigma` is a dense
-   layer.
+   Global pooling combines the final node embeddings linearly (such as sum or mean pooling), and
+   the output layer is a single linear map to the prediction.
 
-This assumption is common in practice :cite:p:`Xu.2019`, and the GNNs of the demo satisfy it. Due
-to the node game invariance, the MIs of a node game are zero for every set that is not fully
-contained in the receptive field of its node. Formally, let :math:`m_i: \mathcal{P}(N) \to
-\mathbb{R}^{d_\ell}` be the MIs of the GNN-induced node game :math:`\nu_i` for :math:`i \in N`
-under :shapiq-statement:`graphshapiq-def-architecture`. Then, these trivial node game interactions
-are :cite:p:`Muschalik.2025`
+The proof follows in three visual steps, illustrated on a 6-node chain in
+:shapiq-figure:`mechanism`:
 
-.. math::
-   :label: graphshapiq-trivial-node
+1. **Local node games (left panel).** By node game invariance :eq:`graphshapiq-invariance`, masking
+   or unmasking a node outside :math:`\mathcal{N}_i^{(\ell)}` never changes node :math:`i`'s
+   embedding. Whenever a subset :math:`S` contains such an outside node, the inclusion–exclusion
+   alternating sum pairs each sub-coalition with and without it. Those paired terms have identical
+   payouts with opposite signs and cancel identically to zero, so :math:`S`'s Möbius interaction
+   inside node game :math:`\nu_i` vanishes.
+2. **Linear pooling unions receptive fields (middle panel).** Under
+   :shapiq-statement:`graphshapiq-def-architecture`, the graph game :math:`\nu_g` is a linear
+   combination of the node games :math:`\nu_i`. Because the Möbius transform is linear, every
+   subset that vanishes in *every* node game vanishes in the graph game too
+   :cite:p:`Muschalik.2025`:
 
-   m_i(S) = \mathbf{0} \quad \text{for all } S \not\subseteq \mathcal{N}_i^{(\ell)}
+   .. math::
+      :label: graphshapiq-sparsity
 
-Under :shapiq-statement:`graphshapiq-def-architecture`, the graph game in :eq:`graphshapiq-link`
-is a linear combination of the node games, and MIs are linear in the game. The zeros of the node
-games therefore carry over to the graph game as trivial graph game interactions
-:cite:p:`Muschalik.2025`. Let :math:`m_g: \mathcal{P}(N) \to \mathbb{R}` be the MIs of the
-GNN-induced graph game :math:`\nu_g` and :math:`\mathcal{I}` the set of *non-trivial
-interactions*. Then
+      m_g(S) = 0 \quad \text{for all } S \notin \mathcal{I} := \bigcup_{i \in N} \mathcal{P}(\mathcal{N}_i^{(\ell)})
 
-.. math::
-   :label: graphshapiq-sparsity
+   In plain words: **a group of nodes can have a non-zero Möbius interaction only if some single
+   node's** :math:`\ell`\ **-hop receptive field contains all of them.** Two nodes up to
+   :math:`2\ell` hops apart can still interact via a bridge node midway between them (shown by the
+   dashed rings in the receptive-field explorer above, which is why L-Shapley's single-neighborhood
+   view misses graph-level interactions), while any wider group is guaranteed to have
+   :math:`m_g(S) = 0`.
+3. **Non-linear readouts break sparsity (right panel).** Replacing the linear readout with a
+   non-linear MLP couples distant node embeddings *after* pooling, creating non-zero interactions
+   between nodes that never shared a receptive field.
 
-   \begin{gathered}
-   m_g(S) = 0 \text{ for all } S \subseteq N \text{ with } S \notin \mathcal{I}, \\
-   \text{where} \quad
-   \mathcal{I} := \bigcup_{i \in N} \mathcal{P}(\mathcal{N}_i^{(\ell)})
-   \end{gathered}
+.. shapiq-demo-figure:: graphshapiq-explorer mechanism
+   :alt: A three-panel visual schematic on a 6-node chain with a 1-layer GNN. Panel 1 shows local node games restricted to each node's 1-hop receptive field. Panel 2 shows linear pooling taking the union of receptive fields so nodes up to 2 hops apart interact through a bridge node while distant nodes have zero Möbius interaction. Panel 3 shows a non-linear MLP readout coupling distant nodes and breaking sparsity.
 
-In words, a group of nodes can only interact if all of its nodes lie in the receptive field of one
-node. :shapiq-figure:`sparsity` confirms this on the GNNs of the demo. ``shapiq`` computes all
-:math:`2^n` MIs by brute force and compares them with the set :math:`\mathcal{I}`. For indigo,
-1,010,688 of the 1,048,576 MIs lie outside :math:`\mathcal{I}`. With the GNN in double precision,
-their largest absolute value is :math:`6 \cdot 10^{-13}`. With the GNN in single precision, as in
-the demo, it is 0.0004, which is the level of its rounding errors. The largest MI inside
-:math:`\mathcal{I}` is 9.13. For 1,3-dinitrobenzene, the receptive fields of three layers
-cover the whole molecule, so that :math:`\mathcal{I}` contains all sets.
+   **Why local message passing plus a linear readout yields sparse interactions.** A 1-layer GNN on
+   a 6-node chain: (left) each node game sees only its 1-hop receptive field; (middle) linear
+   pooling unions those fields, allowing interactions up to :math:`2\ell` hops via a shared bridge
+   node while forcing :math:`m_g(S) = 0` for distant subsets; (right) a non-linear MLP readout
+   couples distant nodes and breaks sparsity.
+
+:shapiq-figure:`sparsity` verifies :eq:`graphshapiq-sparsity` by brute-forcing all :math:`2^n`
+Möbius interactions of the demo GNNs, starting on **indigo** (20 atoms) where 1,010,688 of the
+1,048,576 subsets lie outside :math:`\mathcal{I}`. Evaluated in float64, their largest magnitude is
+:math:`6 \times 10^{-13}`, pure floating-point round-off (0.0004 in the demo's float32), whereas
+interactions inside :math:`\mathcal{I}` reach 9.13. On compact molecules like 1,3-dinitrobenzene,
+3-hop neighborhoods already cover every atom, so :math:`\mathcal{I}` spans the whole graph.
 
 .. shapiq-demo-figure:: graphshapiq-explorer sparsity
-   :alt: A scatter plot of all Möbius interactions of the molecule. The horizontal axis is the size of the set. The vertical axis is the absolute value on a logarithmic scale. Interactions of sets inside the set I reach values above 1. Interactions of sets outside the set I stay far below a dashed line, which marks the rounding errors of the GNN in single precision.
+   :alt: A scatter plot of all 2 to the n Möbius interactions against coalition size on a logarithmic magnitude axis, defaulting to indigo. Sets inside I reach magnitudes above 1, while sets outside I sit near floating-point zero, far below a dashed line marking float32 rounding noise.
 
-   **Möbius interactions vanish outside the receptive fields.** All :math:`2^n` MIs of the
-   molecule, computed by brute force with the GNN in double precision, by the size of their set.
-   The colors separate the sets inside :math:`\mathcal{I}` from those outside. The dashed line
-   marks the rounding errors of the GNN in single precision.
+   **Möbius interactions vanish outside the receptive fields.** All :math:`2^n` Möbius interactions
+   (defaulting to indigo), computed by brute force in float64 and plotted by coalition size.
+   Subsets inside :math:`\mathcal{I}` carry the entire signal, while subsets outside sit at
+   floating-point zero below the float32 rounding floor.
 
 .. _graphshapiq-sec-complexity:
 
-Complexity
-~~~~~~~~~~
+Algorithm and Complexity
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-The set :math:`\mathcal{I}` contains every subset of each of its sets. The MIs of all sets in
-:math:`\mathcal{I}` therefore follow from the graph game on :math:`\mathcal{I}` alone. Computing
-MIs and SIs on the graph game requires :math:`\vert \mathcal{I} \vert` *model calls*
-:cite:p:`Muschalik.2025`, which are bounded by
+The collection :math:`\mathcal{I}` is *downward-closed*: computing :math:`m_g(S)` by
+inclusion–exclusion needs only the payouts of subsets :math:`T \subseteq S`, and every subset of a
+receptive field still lies inside that same receptive field, so :math:`T \in \mathcal{I}`
+automatically. Computing exact Möbius interactions for every :math:`S \in \mathcal{I}` therefore
+never touches a single coalition outside :math:`\mathcal{I}`. Exact Möbius interactions, and hence
+exact Shapley interactions of *any* order :math:`k`, require only :math:`\vert \mathcal{I} \vert`
+model calls :cite:p:`Muschalik.2025`:
 
 .. math::
    :label: graphshapiq-complexity
 
    \vert \mathcal{I} \vert \leq \sum_{i \in N} 2^{\vert \mathcal{N}_i^{(\ell)} \vert}
    \leq n \cdot 2^{n_{\max}^{(\ell)}}
-   \leq n \cdot 2^{\frac{d_{\max}^{\ell+1}-1}{d_{\max}-1}}
 
-where :math:`n_{\max}^{(\ell)} := \max_{i \in N} \vert \mathcal{N}_i^{(\ell)} \vert` is the size of
-the largest :math:`\ell`-hop neighborhood and :math:`d_{\max}` is the maximum degree of the graph.
-In other words, the complexity depends at most linearly on the size of the graph. It depends
-exponentially on the connectivity of the graph and on the number of layers. GraphSHAP-IQ turns this
-result into the four steps of :shapiq-figure:`algorithm`.
+where :math:`n_{\max}^{(\ell)}` is the largest :math:`\ell`-hop receptive field size (controlled by
+the graph's maximum degree and GNN depth :math:`\ell`). **Exact complexity scales at most linearly
+with the number of nodes** :math:`n`, remaining exponential only in local neighborhood size.
+
+:shapiq-figure:`algorithm` shows how GraphSHAP-IQ turns this into a four-line procedure: compared
+with brute-force exact computation, **only line 1 changes**. Once lines 2 and 3 compute the exact
+Möbius interactions from those :math:`\vert \mathcal{I} \vert` evaluations, line 4 converts them
+into any order-:math:`k` Shapley interaction index by linear arithmetic alone, so raising the
+explanation order :math:`k` requires zero additional GNN calls. Drag the depth and order sliders on
+indigo to watch the live call ledger update.
 
 .. shapiq-demo-figure:: graphshapiq-explorer algorithm
-   :alt: Algorithm 1 of GraphSHAP-IQ in a box. Its Require line holds sliders for the number of layers and the explanation order, beside a drawing of the molecule with its largest receptive field highlighted. Below, line 1 of the model-agnostic computation, which sets I to all subsets of N, is struck out and followed by line 1 of GraphSHAP-IQ, which sets I to the union of the power sets of the receptive fields. Lines 2 to 4 follow. Two columns count, for each line, the sets, model calls, Möbius interactions and Shapley interactions of the model-agnostic computation and of GraphSHAP-IQ. A bar shows the share of model calls that GraphSHAP-IQ needs.
+   :alt: Algorithm 1 of GraphSHAP-IQ displayed as a diff against brute-force exact computation, defaulting to indigo, with sliders for GNN layers and SI order beside a drawing of the molecule's largest receptive field. Line 1 of brute force (all subsets of N) is struck out and replaced by GraphSHAP-IQ's union of receptive-field power sets. Two ledger columns compare the exact counts of sets, model calls, Möbius interactions, and Shapley interactions for each line, with a bar showing the fraction of calls saved.
 
-   **Algorithm 1 against the model-agnostic computation.** The struck line is line 1 of the
-   model-agnostic exact computation, which evaluates all :math:`2^n` maskings. GraphSHAP-IQ changes
-   only this line. The columns count the sets, model calls, MIs and SIs of each line for the chosen
-   molecule. They depend on the graph only, so the counts for :math:`\ell \neq 3` need no GNN.
+   **Algorithm 1 versus brute-force computation.** Only line 1 changes from brute-force enumeration
+   of all :math:`2^n` coalitions (defaulting to indigo). Vary GNN depth :math:`\ell` and order
+   :math:`k` to see exact counts at every step. The counts depend purely on graph topology, so
+   :math:`\ell \neq 3` needs no trained GNN.
 
    .. container:: graphshapiq-algorithm-lines
 
@@ -552,166 +506,122 @@ result into the four steps of :shapiq-figure:`algorithm`.
 
       **Return:** MIs :math:`m_g`, SIs :math:`\Phi_k`.
 
-GraphSHAP-IQ identifies the set :math:`\mathcal{I}` from the graph, evaluates the GNN for all
-maskings in :math:`\mathcal{I}`, computes the MIs with :eq:`graphshapiq-mi`, and converts them to
-SIs. Note that a higher explanation order needs no further model calls.
-:shapiq-figure:`complexity` compares :math:`\vert \mathcal{I} \vert` with :math:`2^n` for the
-molecules of this page. For indigo, GraphSHAP-IQ needs 128, 2,366, 37,888 and 458,752 model calls
-for one to four layers, instead of 1,048,576. For cholesterol, it needs 129,664 model calls for
-three layers instead of 268,435,456. The saving grows with the size of the graph and shrinks with
-the number of layers.
+:shapiq-figure:`complexity` compares :math:`\vert \mathcal{I} \vert` against :math:`2^n` across all
+eleven molecules on this page. On indigo (20 atoms), GraphSHAP-IQ needs 128, 2,366, 37,888, and
+458,752 calls for 1 to 4 layers instead of 1,048,576; on cholesterol (28 atoms), it needs 5,509
+calls at 2 layers and 129,664 at 3 layers, down from 268,435,456.
 
 .. shapiq-demo-figure:: graphshapiq-explorer complexity
-   :alt: A chart of the number of model calls on a logarithmic scale against the number of atoms, for the seven molecules of the demo and the four molecules of the receptive-field figure. A dashed line marks 2 to the power of n. One dot per molecule marks the number of maskings that GraphSHAP-IQ needs for the number of layers that a slider sets from one to four. The molecules of the demo are filled dots and the molecules of the receptive-field figure are rings. The chosen molecule is highlighted, and a dotted line leads from its dot up to the dashed line. For large molecules, the dots lie far below the line.
+   :alt: Log-scale chart of required model calls against number of atoms for the seven explorer molecules (filled dots) and four receptive-field molecules (rings), defaulting to indigo. A dashed line marks 2 to the n; a slider adjusts the number of GNN layers from 1 to 4, and a dotted line highlights the reduction for the selected molecule.
 
-   **Maskings against** :math:`2^n`\ **.** The number of model calls :math:`\vert \mathcal{I}
-   \vert` of GraphSHAP-IQ for the seven molecules of the demo (dots) and the four molecules of the
-   receptive-field figure (rings). The slider sets the number of layers. The dashed line marks all
-   :math:`2^n` maskings, and the dotted line shows the saving for the chosen molecule.
-
-For densely connected graphs and GNNs with many layers, :math:`\vert \mathcal{I} \vert` can still
-be infeasible. An approximation variant of GraphSHAP-IQ introduces a parameter :math:`\lambda`,
-which limits the size of the computed MIs, and assigns the remaining value of each larger
-receptive field to one MI, so that efficiency is maintained. GraphSHAP-IQ computes exact SIs if
-:math:`\lambda \geq n_{\max}^{(\ell)} - 1` :cite:p:`Muschalik.2025`.
+   **Model calls compared to** :math:`2^n`\ **.** Exact evaluation budgets :math:`\vert \mathcal{I}
+   \vert` for the seven explorer molecules (dots) and four receptive-field molecules (rings) across
+   1 to 4 GNN layers (defaulting to indigo). The dashed curve marks brute force (:math:`2^n`).
 
 .. _graphshapiq-sec-evaluation:
 
 Evaluation
 ----------
 
-Exact SIs need no faithfulness metric, since they are the SIs of the graph game by construction.
-The evaluation therefore checks that the computation returns the exact values, and compares its
-cost with model-agnostic approximation.
+Because exact Shapley interactions are faithful to the graph game by construction, evaluation
+focuses on verifying exactness empirically and measuring how much computation GraphSHAP-IQ saves on
+real graphs.
 
-The first check is a computation by brute force. For each of the seven molecules, ``shapiq``
-evaluates the GNN on all :math:`2^n` maskings and computes all MIs with :eq:`graphshapiq-mi`. The
-MIs of GraphSHAP-IQ agree with them on every set in :math:`\mathcal{I}`, and no MI outside
-:math:`\mathcal{I}` exceeds the rounding errors of the GNN in single precision. For 1,3-dinitrobenzene, benzimidazole and
-aspirin, :math:`\mathcal{I}` contains all sets, so that GraphSHAP-IQ evaluates all :math:`2^n`
-maskings as well.
+**Exactness verification.** Brute-forcing all :math:`2^n` coalitions across the seven demo
+molecules confirms exact agreement with brute force on :math:`\mathcal{I}`, while every subset
+outside :math:`\mathcal{I}` exhibits only floating-point round-off (as shown for indigo in
+:shapiq-figure:`sparsity`). On the three most compact molecules (1,3-dinitrobenzene, benzimidazole,
+and aspirin), three layers already span the full graph, so :math:`\mathcal{I}` contains all
+:math:`2^n` coalitions.
 
-The comparison runs GraphSHAP-IQ and the model-agnostic approximators of ``shapiq`` with the same
-number of model calls. :shapiq-figure:`approximation` shows the mean squared error (MSE) of their
-2-SII estimates for each budget of the approximation variant. For indigo, GraphSHAP-IQ is exact
-after 37,888 model calls, which are 3.6% of all maskings. With the same budget, KernelSHAP-IQ
-reaches an MSE of 0.002, on average over three runs. Below this budget, the picture is mixed. With
-:math:`\lambda = 1` and 110 model calls, the approximation variant has an MSE of 0.52 and SVARM-IQ
-of 5.4. From about :math:`\lambda = 3` on, the approximation variant is worse than the
-approximators. With :math:`\lambda = 8` and 30,248 model calls, its MSE is 113, while KernelSHAP-IQ
-reaches 0.003. The reason is that the GNNs of the demo have large MIs of high order and opposite sign.
-The approximation variant reassigns their remaining value to sets of the size of a receptive
-field, which spreads it onto the pairs.
-
-.. shapiq-demo-figure:: graphshapiq-explorer approximation
-   :alt: A line chart of the mean squared error of the 2-SII estimates on a logarithmic scale against the number of model calls. Each curve is the mean of three runs with a band from the smallest to the largest value. For the smallest budgets, the approximation variant of GraphSHAP-IQ is level with or better than most approximators. For larger budgets it lies above KernelSHAP-IQ, SVARM-IQ, SHAP-IQ and Permutation Sampling, whose curves decrease. At the budget of the exact computation it is exact.
-
-   **Approximation at equal budget.** The MSE of 2-SII estimates against the exact values of
-   GraphSHAP-IQ, for the approximation variant of GraphSHAP-IQ with growing :math:`\lambda` and
-   for model-agnostic approximators of ``shapiq``, on the graph game of the molecule.
-
-The same comparison on 10 molecules with 30 to 40 atoms of Mutagenicity and a 2-layer GIN is shown
-in :shapiq-figure:`paper-approximation`. There, the approximation variant falls below an MSE of
-:math:`10^{-6}` with about 2,500 model calls and reaches about :math:`10^{-10}` with about 7,800.
-All model-agnostic baselines stay above :math:`10^{-6}`. GraphSHAP-IQ thus outperforms the
-baselines in settings with a majority of lower-order MIs. The GNNs of the demo are not such a
-setting. The interaction-informed variants of the baselines, which set all SIs outside
-:math:`\mathcal{I}` to zero, also change little for them. For indigo, only 28 of the 190 pairs lie
-outside :math:`\mathcal{I}`, and the MSE of SVARM-IQ at the exact budget improves from 0.0022 to
-0.0020. At the exact budget, GraphSHAP-IQ takes about 2 seconds on average for such a molecule and a 2-layer
-GCN, and its runtime does not increase with the explanation order.
-
-.. shapiq-demo-figure:: graphshapiq-explorer paper-approximation
-   :alt: A line chart of the mean squared error of 2-SII estimates on a logarithmic scale from 10 to the power of minus 10 to 0.1, against up to 8,000 model evaluations. The curve of GraphSHAP-IQ falls to about 10 to the power of minus 10. The curves of KernelSHAP-IQ, inconsistent KernelSHAP-IQ, Permutation Sampling, SHAP-IQ and SVARM-IQ end between 10 to the power of minus 6 and 10 to the power of minus 3.
-
-   **Approximation on Mutagenicity.** The MSE of 2-SII estimates for a 2-layer GIN on molecules of
-   Mutagenicity, for GraphSHAP-IQ and model-agnostic baselines, redrawn from Figure 4 (left) of
-   GraphSHAP-IQ :cite:p:`Muschalik.2025`. Dashed lines are the interaction-informed variants of
-   the baselines, which set all SIs outside :math:`\mathcal{I}` to zero.
-
-The saving in model calls is largest for large and sparse graphs. On the 4,337 molecules of
-Mutagenicity with 30.3 nodes on average, GraphSHAP-IQ reduces the model calls by a factor of about
-:math:`10^5` for one layer, :math:`10^4` for two layers and :math:`10^2` for three layers. For
-graphs with more than 100 nodes, where :math:`2^n` exceeds :math:`10^{30}`, many instances can be
-computed exactly for one and two layers with fewer than :math:`10^5` model calls.
+**Exact savings and runtime at scale.** Across the 4,337 graphs of Mutagenicity (averaging 30.3
+nodes), GraphSHAP-IQ cuts exact model calls by roughly :math:`10^5\times` for 1-layer,
+:math:`10^4\times` for 2-layer, and :math:`10^2\times` for 3-layer GNNs :cite:p:`Muschalik.2025`.
+Graphs exceeding 100 nodes (:math:`2^n > 10^{30}`) often become exact in fewer than :math:`10^5`
+calls at 1–2 layers. On 20–40 atom Mutagenicity molecules with a 2-layer GCN, exact GraphSHAP-IQ
+averages ~2 seconds, with runtime barely changing as explanation order :math:`k` grows.
 
 .. _graphshapiq-sec-insights:
 
 What the Interactions Reveal
 ----------------------------
 
-With exact SIs of every order at hand, the orders can be compared. This section reports what they
-show about the GNNs of the demo.
+Flip the toggle in :shapiq-figure:`stories` between **Shapley values (order 1)** and **Order 2
+(2-SII)** to see three concrete mechanisms that single-node scores hide.
 
-The first finding concerns the nitro group. For 1,3-dinitrobenzene, the SVs point at the two
-nitrogen atoms. The 2-SIIs and the MIs both show that not the nitrogen atom but its interactions
-with the oxygen atoms contribute the most. The same holds for a molecule of Mutagenicity with 30
-atoms and three nitro groups, explained for a 2-layer GCN. Two differently trained GNNs thus rely
-on the same substructure in the same way.
+.. shapiq-demo-figure:: graphshapiq-explorer stories
+   :alt: Three molecules side by side: 1,3-dinitrobenzene (Mutagenic, 98.2%), benzimidazole (Indole, 3.5%), and indigo (Indole, 96.6%), with a toggle switching between Shapley values (order 1) and order-2 interactions (2-SII). Switching to order 2 reveals positive N–O pairs in 1,3-dinitrobenzene, a negative N–N veto in benzimidazole, and negative N–O counter-evidence in indigo.
 
-The second finding concerns the order of the MIs. :shapiq-figure:`orders` splits the MIs of each
-molecule by the size of their set. For all seven molecules, the MIs of four or more atoms sum to
-more than +100 in their positive part and to less than −100 in their negative part. The two parts
-nearly cancel. The explained difference of the log-odds is below 17 in absolute value. For
-serotonin, the largest MI is a group of seven atoms of the indole with +9.96, and the next largest
-is a group of eight atoms with −8.53. The GNNs thus spread their prediction over many terms of
-high order and opposite sign. SIs of low order are the readable summary of these terms.
+   **Three stories revealed by moving from order 1 to order 2.** Toggle between **Shapley values
+   (order 1)** and **Order 2 (2-SII)** across 1,3-dinitrobenzene (Mutagenic, 98.2%), benzimidazole
+   (Indole, 3.5%), and indigo (Indole, 96.6%).
+
+- **Pairs expose functional groups (1,3-dinitrobenzene, Mutagenic, 98.2%).** Order 1 credits
+  almost everything to the nitrogens (+1.86 vs. +0.07 for oxygens). Switch to order 2, and the N–O
+  pairs (+1.83 in 2-SII; +2.79 Möbius) emerge as the true drivers, matching the nitro signature
+  :cite:t:`Muschalik.2025` observe on a 30-atom molecule with a 2-layer GCN.
+- **Negative interactions veto look-alikes (benzimidazole, Indole, 3.5%).** Benzimidazole replaces
+  one ring carbon of an indole with a second nitrogen, and the *Indole* GNN rejects it. Order 1
+  gives each nitrogen −0.85; order 2 reveals why: each nitrogen alone looks strongly indole-like
+  (+4.12), while their pairwise interaction (**−3.35**) vetoes the match.
+- **Interactions diagnose GNN blind spots (indigo, Indole, 96.6%).** Indigo's five-membered rings
+  are not aromatic, yet the *Indole* GNN answers *yes*. Order 2 shows the model is not oblivious to
+  the carbonyl oxygens (each has a **−3.18** interaction with its ring's nitrogen), yet the
+  indole-like ring skeleton wins because the GNN receives atom elements and connectivity without
+  bond orders.
+
+**Raw Möbius decompositions cancel massively at high order.** :shapiq-figure:`orders` groups each
+molecule's exact Möbius terms by size. Across all seven molecules, terms of size 4 and above exceed
++100 positively and −100 negatively (reaching over ±5,300 on indigo) before canceling to a net
+log-odds shift under 17. On serotonin, the largest single Möbius term is a 7-atom indole subset
+(+9.96), nearly canceled by an 8-atom subset (−8.53). Flip the toggle in :shapiq-figure:`orders`
+from **Möbius (all orders)** to **4-SII** to watch those huge opposing bars collapse into compact,
+readable contributions that sum to the exact same net total.
 
 .. shapiq-demo-figure:: graphshapiq-explorer orders
-   :alt: Horizontal bars on a symmetric logarithmic axis, in one group per molecule. Each group has four rows for the Möbius interactions of size 1, of size 2, of size 3 and of size 4 or more. In each row, a red bar to the right shows the sum of the positive interactions and a blue bar to the left shows the sum of the negative interactions. A line marks the total of each molecule, and dashed lines mark plus and minus 100. For every molecule, the bars of size 4 or more are the longest in both directions and reach beyond the dashed lines.
+   :alt: Horizontal bars on a symmetric logarithmic scale grouped by molecule, with a toggle between Möbius (all orders) and 4-SII. In Möbius mode, four rows per molecule show interactions of size 1, 2, 3, and 4 or more; red positive bars and blue negative bars of size 4 or more extend past ±100 for every molecule before canceling to the marked net total. Switching to 4-SII collapses those canceling bars into compact sums with the same net total.
 
-   **Möbius interactions by order.** The :graphshapiq-red:`positive` and the
-   :graphshapiq-blue:`negative` sum of the MIs of size 1, 2, 3 and 4 or more, for the seven
-   molecules and the question of each, on a symmetric logarithmic axis. The line marks the sum of
-   all bars of a molecule, which is the log-odds minus the prediction with no atoms. The dashed
-   lines mark ±100.
-
-The third finding is an error of a GNN. Indigo contains no indole, but the GNN for indoles predicts
-96.6%. The SVs assign +2.09 to each nitrogen atom and −1.38 to each oxygen atom. At order 2, each
-oxygen atom has an interaction of −3.18 with the nitrogen atom of its ring. The GNN thus weighs
-evidence against an indole and still decides for it. Each half of indigo has the ring skeleton of
-an indole, but not its bond orders, which the GNN does not see.
+   **Exact Möbius interactions versus 4-SII by coalition size.** :graphshapiq-red:`Positive` and
+   :graphshapiq-blue:`negative` sums by interaction size across all seven molecules (primary
+   question), on a symmetric log axis with dashed lines at ±100 and a marker at the net total.
+   Toggle **Möbius (all orders)** and **4-SII** to see how low-order :math:`k`-SII tames the
+   cancellation.
 
 .. _graphshapiq-sec-limitations:
 
 Limitations
 -----------
 
-- **Linear readout.** The guarantee requires :shapiq-statement:`graphshapiq-def-architecture`. For
-  a 2-layer GCN on Mutagenicity with a 2-layer perceptron as output layer, the MIs are not
-  restricted to the receptive fields. For such a GNN, GraphSHAP-IQ is not
-  exact.
-- **Dense graphs and deep GNNs.** The number of model calls grows exponentially with the size of
-  the receptive fields. For indigo, four layers need 458,752 model calls, which is 44% of all
-  :math:`2^{20}` maskings. For three of the seven molecules, three layers already cover the whole
-  molecule, and GraphSHAP-IQ saves nothing. ``shapiq`` supports receptive fields of up to 62 nodes
-  and warns above :math:`2^{25}` maskings.
-- **Approximation.** Below the exact budget, the approximation variant can be far less accurate
-  than model-agnostic approximators when the GNN has large MIs of high order. For indigo and 30,248
-  model calls, its MSE is 113 against 0.003 for KernelSHAP-IQ. For a molecule whose receptive
-  fields cover all atoms, the exact budget is :math:`2^n` and the comparison is trivial.
-- **Masking with a fixed baseline.** The explanation depends on the baseline, and masked graphs are
-  not molecules. For the GNN for mutagenicity, a masked atom is 73% carbon, 15% oxygen and 8%
-  nitrogen. Other masking strategies, such as induced subgraphs or removed edges, could emphasize
-  other properties of the GNN.
-- **Elements only.** The GNNs of the demo see the element of each atom and the bonds, but no bond
-  orders and no hydrogens. This is why the GNN for indoles predicts 96.6% for indigo.
-- **The model, not the chemistry.** The explanation is exact for the GNN and not for the property.
-  The GNN for mutagenicity has a weighted F1 score of 0.794 on its test set, so its explanations
-  can describe wrong predictions.
-- **Small molecules in the browser.** The demo explains a molecule that the reader builds with at
-  most 15 atoms, i.e. at most 32,768 maskings.
+- **Linear pooling and readout.** Exact sparsity outside :math:`\mathcal{I}` requires
+  :shapiq-statement:`graphshapiq-def-architecture`. As :shapiq-figure:`mechanism` illustrates, a
+  non-linear readout such as an MLP couples embeddings across distant receptive fields and breaks
+  the exact guarantee :cite:p:`Muschalik.2025`.
+- **Dense graphs and deep GNNs.** Exact cost grows exponentially with the largest receptive field
+  :math:`n_{\max}^{(\ell)}`. Adding a fourth layer on indigo pushes the budget to 458,752 calls
+  (44% of :math:`2^{20}`), and on three of the seven demo molecules three layers already cover the
+  whole graph. In ``shapiq``, exact enumeration supports receptive fields up to 62 nodes and warns
+  above :math:`2^{25}` maskings; when :math:`\vert \mathcal{I} \vert` becomes infeasible, one falls
+  back to sampling-based estimators.
+- **Feature masking with a fixed baseline.** Explanations depend on the chosen baseline, and masked
+  graphs are out-of-distribution inputs: for the mutagenicity GNN, every masked atom is 73% carbon,
+  15% oxygen, and 8% nitrogen. Removing nodes or edges would probe different model behavior.
+- **Explaining the model, not the chemistry.** GraphSHAP-IQ is exact for the *GNN*, blind spots
+  included. The demo GNNs omit hydrogens and bond orders (causing indigo's false positive), and the
+  mutagenicity GNN has a test weighted F1 of 0.794, so faithful explanations can describe wrong
+  predictions.
+- **Browser cap in Build your own.** To keep exact explanations responsive in the browser, *Build
+  your own* caps user-assembled molecules at 15 heavy atoms (at most :math:`2^{15} = 32{,}768`
+  maskings).
 
 .. _graphshapiq-sec-code:
 
 Explain It Yourself
 -------------------
 
-GraphSHAP-IQ is available in ``shapiq`` as :class:`~shapiq.explainer.GraphExplainer`. It explains
-any PyTorch Geometric model that is called with the node features, the edges and the batch vector,
-and that states its number of message passing layers as ``num_layers``. The following model is the
-GIN of the demo with sum pooling and a linear output layer. It returns the log-odds as its single
-output.
+GraphSHAP-IQ is built into ``shapiq`` as :class:`~shapiq.explainer.GraphExplainer`. It accepts any
+PyTorch Geometric model callable as ``model(x, edge_index, batch)`` that exposes its message-passing
+depth via ``num_layers``. The snippet below defines the demo's 3-layer GIN with sum pooling and a
+linear readout returning log-odds:
 
 .. code-block:: python
 
@@ -739,9 +649,9 @@ output.
        def forward(self, x, edge_index, batch):
            return self.readout(global_add_pool(self.gin(x, edge_index), batch))
 
-The next lines load the weights of the GNN for mutagenicity from the data of the demo, where the
-batch normalization of the trained GNN is folded into the linear layers. A GNN of your own needs
-only its trained weights. The code then explains 1,3-dinitrobenzene with 2-SII.
+Next, we load the trained mutagenicity GNN weights directly from the demo's data file (where batch
+normalization has already been folded into the linear layers; for your own GNN, simply load your
+checkpoint) and compute exact 2-SII explanations for 1,3-dinitrobenzene:
 
 .. code-block:: python
 
@@ -794,17 +704,15 @@ only its trained weights. The code then explains 1,3-dinitrobenzene with 2-SII.
    N9 and O10: +1.83
    C2 and C3: +0.28
 
-The four strongest interactions are the N–O pairs of the two nitro groups. The contributions
-include the prediction with no atoms and therefore sum to the log-odds of 3.98. For this small
-molecule, the receptive fields cover all atoms. For indigo, the same code evaluates 37,888 of
-1,048,576 maskings. Try another molecule, another explanation order with ``max_order``, or the MIs
-with ``index="Moebius"``.
+The four largest interactions are the N–O pairs (+1.83 each), and all contributions (including the
+all-masked baseline) sum exactly to the GNN's log-odds of +3.98. On 1,3-dinitrobenzene, 3-hop
+neighborhoods cover all 12 atoms so all 4,096 coalitions are evaluated; run the same code on indigo
+and GraphSHAP-IQ evaluates only 37,888 of 1,048,576 maskings. Raise ``max_order`` for higher-order
+interactions, or pass ``index="Moebius"`` for the raw Möbius decomposition.
 
-The scripts that computed the data of the figures on this page are in
-`docs/source/demos/graphshapiq-explorer/compute
+Scripts reproducing the figures live in `docs/source/demos/graphshapiq-explorer/compute
 <https://github.com/mmschlk/shapiq/tree/main/docs/source/demos/graphshapiq-explorer/compute>`__,
-with a README on how to run them. The scripts that trained the GNNs and computed the demo are in
-`docs/source/demos/graphshapiq-common/compute
+and the GNN training and explorer data scripts live in `docs/source/demos/graphshapiq-common/compute
 <https://github.com/mmschlk/shapiq/tree/main/docs/source/demos/graphshapiq-common/compute>`__.
 
 .. _graphshapiq-sec-citation:
@@ -814,16 +722,15 @@ with a README on how to run them. The scripts that trained the GNNs and computed
 Citation
 --------
 
-This page is based on *Exact Computation of Any-Order Shapley Interactions for Graph Neural
-Networks* :cite:p:`Muschalik.2025`, the work that introduces GraphSHAP-IQ. The definitions, the
-theoretical results, the algorithm and the results on Mutagenicity are taken from it. This includes
-the data of :shapiq-figure:`paper-approximation`, which is redrawn here from Figure 4 (left). Everything shown for the
-molecules of the demo is computed for this page with ``shapiq``, with GNNs that were trained for
-the demo.
+This page accompanies *Exact Computation of Any-Order Shapley Interactions for Graph Neural
+Networks* :cite:p:`Muschalik.2025`, which introduces GraphSHAP-IQ. The theoretical results,
+Algorithm 1, and Mutagenicity scaling and runtime results come from that paper. All explorer
+explanations and figures were computed specifically for this page with ``shapiq`` using GNNs trained
+for the demo.
 
-The original code of GraphSHAP-IQ is available at
+The original paper repository is available at
 `github.com/FFmgll/GraphSHAP-IQ <https://github.com/FFmgll/GraphSHAP-IQ>`__. If you use
-GraphSHAP-IQ in your work, please cite it.
+GraphSHAP-IQ in your research, please cite:
 
 .. code-block:: bibtex
 

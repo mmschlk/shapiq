@@ -35,12 +35,27 @@
   stroke-width: 2.4px;
 }
 
+.graphshapiq-exact-demo .gsq-plot .gsq-atom.gsq-partner {
+  fill: color-mix(in srgb, var(--gsq-build) 7%, var(--gsq-sheet));
+  stroke: color-mix(in srgb, var(--gsq-build) 68%, var(--gsq-muted));
+}
+
 .graphshapiq-exact-demo .gsq-plot .gsq-aura circle {
   fill: var(--gsq-build);
   opacity: 0.14;
 }
 
-.graphshapiq-exact-demo .gsq-plot .gsq-aura circle.gsq-pop {
+.graphshapiq-exact-demo .gsq-plot .gsq-horizon .gsq-partner-ring {
+  fill: color-mix(in srgb, var(--gsq-build) 7%, transparent);
+  stroke: var(--gsq-build);
+  stroke-width: 1.5px;
+  stroke-dasharray: 2.6 2;
+  stroke-opacity: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+.graphshapiq-exact-demo .gsq-plot .gsq-aura circle.gsq-pop,
+.graphshapiq-exact-demo .gsq-plot .gsq-horizon .gsq-partner-ring.gsq-pop {
   animation: graphshapiq-exact-pop 500ms ease backwards;
   transform-box: fill-box;
   transform-origin: center;
@@ -173,6 +188,40 @@
 
 .graphshapiq-exact-demo .gsq-fieldline strong {
   color: var(--gsq-ink);
+}
+
+.graphshapiq-exact-demo .gsq-fieldkey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  margin-top: 0.6rem;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  color: var(--gsq-muted);
+}
+
+.graphshapiq-exact-demo .gsq-fk-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.graphshapiq-exact-demo .gsq-fk-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.68rem;
+  height: 0.68rem;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.graphshapiq-exact-demo .gsq-fk-field {
+  background: var(--gsq-build);
+}
+
+.graphshapiq-exact-demo .gsq-fk-partner {
+  border: 1.5px dashed var(--gsq-build);
+  background: color-mix(in srgb, var(--gsq-build) 10%, transparent);
 }
 
 /* the layers chosen, in amber like the receptive field they set */

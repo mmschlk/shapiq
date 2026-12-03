@@ -36,11 +36,12 @@
     mols.swipe(root, body);
 
     // -- the molecule, and the receptive field as a glow that spreads bond by bond ------------------
-    let aura = null, discs = [], timers = [];
+    let aura = null, horizon = null, discs = [], timers = [];
     function build() {
       const m = state.mol, g = G.geom(m, 78, 13), { s, pos } = g;
       plot.replaceChildren();
       aura = svg("g", { class: "gsq-aura" }, plot);
+      horizon = svg("g", { class: "gsq-horizon" }, plot);
       const bonds = svg("g", {}, plot), atoms = svg("g", {}, plot), hits = svg("g", {}, plot);
       G.skeleton(bonds, m, 0.14, "gsq-bond", g);
       discs = m.atoms.map((a, k) => {
@@ -55,7 +56,8 @@
     function pulse() {
       timers.forEach(clearTimeout); timers = [];
       aura.replaceChildren();
-      discs.forEach((d) => d.classList.remove("gsq-in", "gsq-src"));
+      horizon.replaceChildren();
+      discs.forEach((d) => d.classList.remove("gsq-in", "gsq-src", "gsq-partner"));
       if (state.focus == null) return;
       const m = state.mol, { s, pos } = G.geom(m, 78, 13), d = distances(m, state.focus), still = reducedMotion();
       for (let hop = 0; hop <= state.layers; hop++) {
@@ -65,6 +67,15 @@
           discs[k].classList.add(k === state.focus ? "gsq-src" : "gsq-in");
         });
         if (still) light(); else timers.push(setTimeout(light, hop * 170));
+      }
+      // atoms at distance L+1 .. 2L: interaction partners reachable via a shared intermediate node's field
+      for (let hop = state.layers + 1; hop <= 2 * state.layers; hop++) {
+        const ring = () => d.forEach((dk, k) => {
+          if (dk !== hop) return;
+          svg("circle", { class: still ? "gsq-partner-ring" : "gsq-partner-ring gsq-pop", cx: pos[k][0], cy: pos[k][1], r: 0.44 * s }, horizon);
+          discs[k].classList.add("gsq-partner");
+        });
+        if (still) ring(); else timers.push(setTimeout(ring, state.layers * 170 + (hop - state.layers) * 110));
       }
     }
     function setFocus(k) { if (k < 0) return; hint.hide(); if (k === state.focus) return; state.focus = k; pulse(); renderField(); }
@@ -84,14 +95,14 @@
 
     // -- the panel: all maskings against GraphSHAP-IQ's, counted up ---------------------------------
     // It is built once and updated in place. So hovering does not fade it in again, and the bars glide.
-    const title = h("p", "gsq-ctitle"), allLabel = h("span", "gsq-statlab"), punch = h("p", "gsq-punch"), line = h("p", "gsq-fieldline");
+    const title = h("p", "gsq-ctitle"), allLabel = h("span", "gsq-statlab"), punch = h("p", "gsq-punch"), line = h("p", "gsq-fieldline"), key = h("div", "gsq-fieldkey");
     const allValue = h("span", "gsq-bignum gsq-muted"), oursValue = h("span", "gsq-bignum gsq-accent");
     const bars = h("div", "gsq-logbars");
     bars.setAttribute("aria-hidden", "true");
     const barRow = (label) => { const fill = h("i"), count = h("span", "gsq-logn"), node = h("div", "gsq-logrow", h("span", "gsq-loglab", label), h("div", "gsq-logbar", fill), count); bars.append(node); return { node, fill, count }; };
     const allBar = barRow("All maskings"), layerBars = LAYERS.map((LL) => barRow(`${LL} ${LL === 1 ? "layer" : "layers"}`));
     const setBar = (bar, count, all, cls, on) => { bar.fill.className = cls; bar.fill.style.width = `${Math.max(2, (Math.log10(Math.max(2, count)) / Math.log10(all)) * 100)}%`; bar.count.textContent = fmt(count); bar.node.classList.toggle("gsq-on", on); };
-    panel.append(h("div", "gsq-panel-in", title, h("div", "gsq-stat", h("div", "gsq-statrow", allLabel, allValue), h("div", "gsq-statrow", h("span", "gsq-statlab", "GraphSHAP-IQ evaluates"), oursValue)), bars, h("p", "gsq-barnote", "Logarithmic scale"), punch, line));
+    panel.append(h("div", "gsq-panel-in", title, h("div", "gsq-stat", h("div", "gsq-statrow", allLabel, allValue), h("div", "gsq-statrow", h("span", "gsq-statlab", "GraphSHAP-IQ evaluates"), oursValue)), bars, h("p", "gsq-barnote", "Logarithmic scale"), punch, line, key));
     let frames = [];
     function countUp(node, to) { // from what is on screen
       const from = Number(node.dataset.v || 0), t0 = performance.now(), dur = reducedMotion() ? 0 : 520;
@@ -117,6 +128,12 @@
         punch.replaceChildren(h("strong", "gsq-accent", `${fmt(few)} fewer`), ` ${few === 1 ? "evaluation" : "evaluations"}, and still `, h("strong", "", "exact"), ".");
       } else punch.replaceChildren("Here every masking is needed. The larger the molecule, the more GraphSHAP-IQ saves.");
       renderField();
+      const sField = h("i", "gsq-fk-swatch gsq-fk-field"), sPartner = h("i", "gsq-fk-swatch gsq-fk-partner");
+      sField.setAttribute("aria-hidden", "true"); sPartner.setAttribute("aria-hidden", "true");
+      key.replaceChildren(
+        h("span", "gsq-fk-item", sField, `Receptive field (≤ ${L} ${L === 1 ? "hop" : "hops"})`),
+        h("span", "gsq-fk-item", sPartner, `Interaction partners (≤ ${2 * L} hops)`),
+      );
       countUp(allValue, all);
       countUp(oursValue, ours);
       depth.set(LAYERS.indexOf(L));
