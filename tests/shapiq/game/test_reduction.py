@@ -637,7 +637,7 @@ def test_sum_reduction_forwards_moebius_and_fourier_linearly_without_eval(monkey
         for dtype_change in (jnp.int32, jnp.float16, jnp.complex64):
             s_changed = am.sum(axis=1, dtype=dtype_change)
             assert type(s_changed) is SumReductionGame
-            assert s_changed._known_additivity() is None
+            assert s_changed.known_additivity() is None
 
     assert jnp.allclose(s_am(all_sets[:, None]), expected_am_eval)
     assert jnp.allclose(s_sm1(all_sets[:, None]), expected_sm1_eval)
@@ -653,12 +653,12 @@ def test_sum_reduction_dtype_invariance_guards():
     p = FinitePlayers(2)
     am_large = _additive_moebius(jnp.array([[70000.0, -69000.0]], dtype=jnp.float32), p)
     s_narrow = am_large.sum(axis=0, dtype=jnp.float16)
-    assert s_narrow._known_additivity() is None
+    assert s_narrow.known_additivity() is None
     assert jnp.allclose(s_narrow.full_value(), jnp.float16(1000.0))
 
     am_overflow = _additive_moebius(jnp.array([[40000.0, 40000.0]], dtype=jnp.float16), p)
     s_wide = am_overflow.sum(axis=0, dtype=jnp.float32)
-    assert s_wide._known_additivity() is None
+    assert s_wide.known_additivity() is None
     assert jnp.isinf(s_wide.full_value())
 
     am_f16 = _additive_moebius(jnp.array([[1.0, 2.0]], dtype=jnp.float16), p)
@@ -752,7 +752,7 @@ def test_sum_supports_structured_values_arbitrary_shapes_and_eager_children():
     )
     s_pair_f16 = pair_mixed.sum(axis=0, dtype=jnp.float16)
     assert type(s_pair_f16) is SumReductionGame
-    assert s_pair_f16._known_additivity() is None
+    assert s_pair_f16.known_additivity() is None
     assert jnp.array_equal(s_pair_f16.full_value().vector, jnp.array([1.0], dtype=jnp.float16))
 
     @dataclass(frozen=True)

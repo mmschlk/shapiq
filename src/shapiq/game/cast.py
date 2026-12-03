@@ -89,11 +89,11 @@ class CastGame[P, V: Value, GameT: FinitePlayerGame[Any, Any] = FinitePlayerGame
         return jax.ShapeDtypeStruct((), self.target_dtype)
 
     @override
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Propagate the child's known additivity bound when this cast preserves additivity."""
         if self.n_players == 0:
             return 0
-        child_bound = self.game._known_additivity()  # noqa: SLF001 - internal static bound check
+        child_bound = self.game.known_additivity()
         if child_bound is None or not self._preserves_additivity():
             return None
         return child_bound

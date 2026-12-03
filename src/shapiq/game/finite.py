@@ -115,7 +115,7 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V], metaclass=_FiniteP
         """Construct zero values of logical ``shape`` matching this game's value type."""
         return cast("Shaped[V, '...']", jf.jax_zeros_like(self.empty_value(), shape=shape))
 
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Return a statically known nonnegative additivity upper bound, or ``None``."""
         return 0 if self.n_players == 0 else None
 
@@ -128,7 +128,7 @@ class FinitePlayerGame[P, V: Value](Game[FiniteCoalition, V], metaclass=_FiniteP
         from the game's Möbius coefficients, which may evaluate up to
         ``2**n_players`` coalitions.
         """
-        known = self._known_additivity()
+        known = self.known_additivity()
         if known is not None:
             return known
         from .dense import DenseMoebiusGame  # noqa: PLC0415 - avoids circular import
@@ -483,7 +483,7 @@ class _KnownAdditivityBase[P, V: Value](FinitePlayerGame[P, V]):
         """Return the stored nonnegative additivity upper bound."""
 
     @override
-    def _known_additivity(self) -> int:
+    def known_additivity(self) -> int:
         """Return the stored nonnegative additivity upper bound."""
         return self._additivity
 
@@ -499,11 +499,12 @@ if TYPE_CHECKING:
         """A finite-player game carrying an ``O(1)`` statically known additivity upper bound.
 
         Direct subclasses store ``_additivity: int`` and inherit ``additivity()`` and
-        ``_known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
+        ``known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
         ``SumReductionGame``, and ``CastGame``) and ``SparseBasisGame`` instances whose
         basis preserves additivity also satisfy ``isinstance(game, KnownAdditivity)``
-        whenever their ``_known_additivity()`` is not ``None``.
+        whenever their ``known_additivity()`` is not ``None``.
         """
+
 else:
 
     class _KnownAdditivityMeta(_FinitePlayerGameMeta):
@@ -512,17 +513,17 @@ else:
         @override
         def __instancecheck__(self, instance: object) -> bool:
             if self is KnownAdditivity and isinstance(instance, FinitePlayerGame):
-                return instance._known_additivity() is not None  # noqa: SLF001 - internal static bound hook
+                return instance.known_additivity() is not None
             return super().__instancecheck__(instance)
 
     class KnownAdditivity[P, V: Value](_KnownAdditivityBase[P, V], metaclass=_KnownAdditivityMeta):
         """A finite-player game carrying an ``O(1)`` statically known additivity upper bound.
 
         Direct subclasses store ``_additivity: int`` and inherit ``additivity()`` and
-        ``_known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
+        ``known_additivity()``. Lazy wrappers (such as ``AffineGame``, ``ProductGame``,
         ``SumReductionGame``, and ``CastGame``) and ``SparseBasisGame`` instances whose
         basis preserves additivity also satisfy ``isinstance(game, KnownAdditivity)``
-        whenever their ``_known_additivity()`` is not ``None``.
+        whenever their ``known_additivity()`` is not ``None``.
         """
 
 

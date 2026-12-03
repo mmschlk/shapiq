@@ -189,11 +189,11 @@ class _ScalarDivGame[
         return self._value_spec().dtype
 
     @override
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Return the child's known additivity bound when dividing by a concrete nonzero constant."""
         if self.n_players == 0:
             return 0
-        child_bound = self.games.members[0]._known_additivity()  # noqa: SLF001 - internal static bound check
+        child_bound = self.games.members[0].known_additivity()
         if child_bound is None or not self._is_linear_division():
             return None
         return child_bound
@@ -322,13 +322,13 @@ class _IntPowerGame[
         return self._value_spec().dtype
 
     @override
-    def _known_additivity(self) -> int | None:
-        """Return ``min(n_players, exponent * base._known_additivity())`` for ``exponent >= 0``."""
+    def known_additivity(self) -> int | None:
+        """Return ``min(n_players, exponent * base.known_additivity())`` for ``exponent >= 0``."""
         if self.n_players == 0:
             return 0
         if self.exponent < 0:
             return None
-        base_bound = self.games.members[0]._known_additivity()  # noqa: SLF001 - internal O(1) bound check
+        base_bound = self.games.members[0].known_additivity()
         if base_bound is None:
             return None
         return min(self.n_players, self.exponent * base_bound)

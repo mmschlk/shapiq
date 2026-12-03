@@ -519,7 +519,7 @@ def test_product_game_propagates_additivity_lazily_with_capped_bound_and_exact_c
     assert prod_1_1.additivity() == 2
     assert prod_2_2.additivity() == 3  # min(n_players=3, 2 + 2)
     assert type(prod_mixed) is ProductGame
-    assert prod_mixed._known_additivity() is None
+    assert prod_mixed.known_additivity() is None
 
     all_sets = subset_patterns(3)
     table_vals = prod_1_1(all_sets)
@@ -795,7 +795,7 @@ def test_direct_true_divide_avoids_reciprocal_underflow_and_matches_mixed_dtypes
 
     # Division by concrete zero does NOT propagate known additivity.
     div_zero = am_big / 0.0
-    assert div_zero._known_additivity() is None
+    assert div_zero.known_additivity() is None
     assert jnp.isnan(div_zero(jnp.array([False, False])))
 
     # Under JIT: concrete nonzero scalar and captured concrete JAX scalar work without tracing errors.
@@ -827,7 +827,7 @@ def test_direct_true_divide_avoids_reciprocal_underflow_and_matches_mixed_dtypes
     # Static nonzero proof uses normalized JAX dtype: underflow-to-zero / non-finite never propagate known additivity.
     with jax.enable_x64(new_val=False):
         div_underflow = am_big / 1e-50
-        assert div_underflow._known_additivity() is None
+        assert div_underflow.known_additivity() is None
         assert jnp.isnan(div_underflow(jnp.array([False, False])))
 
         @jax.jit
@@ -835,15 +835,15 @@ def test_direct_true_divide_avoids_reciprocal_underflow_and_matches_mixed_dtypes
             return (am_big / 1e-50)(c)
 
         assert jnp.isnan(jit_underflow(jnp.array([False, False])))
-        assert (am_big / np.array([1e-50, 2.0]))._known_additivity() is None
-        assert (am_big / float("nan"))._known_additivity() is None
-        assert (am_big / float("inf"))._known_additivity() is None
+        assert (am_big / np.array([1e-50, 2.0])).known_additivity() is None
+        assert (am_big / float("nan")).known_additivity() is None
+        assert (am_big / float("inf")).known_additivity() is None
     with jax.enable_x64(new_val=True):
-        assert (am_big / 1e-50)._known_additivity() is None
+        assert (am_big / 1e-50).known_additivity() is None
         assert jnp.isnan((am_big / 1e-50)(jnp.array([False, False])))
         am_f64 = _additive_moebius(jnp.array([1.0, 2.0], dtype=jnp.float64), p)
-        assert (am_f64 / 1e-50)._known_additivity() == 1
-        assert (am_big / jnp.float64(1e-50))._known_additivity() == 1
+        assert (am_f64 / 1e-50).known_additivity() == 1
+        assert (am_big / jnp.float64(1e-50)).known_additivity() == 1
 
     # Mixed dtype semantics match jnp.true_divide.
     u1 = _IntDenseCoalitionGame(jnp.array([2, 4, 6, 8], dtype=jnp.uint8), p)
@@ -1582,7 +1582,7 @@ def test_power_additivity_propagation_and_general_power_contract(monkeypatch):
         (pow_zero_players, 0),
     ]:
         assert isinstance(expr, ArithmeticGame)
-        assert expr._known_additivity() == expected_bound
+        assert expr.known_additivity() == expected_bound
         assert expr.additivity() == expected_bound
 
     for expr in (pow0, pow1, pow2, pow_capped):
@@ -1623,7 +1623,7 @@ def test_power_additivity_propagation_and_general_power_contract(monkeypatch):
     ]
     for general in general_cases:
         assert isinstance(general, ArithmeticGame)
-        assert general._known_additivity() is None
+        assert general.known_additivity() is None
 
     base_add = _additive_moebius(jnp.array([2.0, 3.0, 4.0]), p)
     sq = base_add**2
@@ -1647,7 +1647,7 @@ def test_power_additivity_propagation_and_general_power_contract(monkeypatch):
         assert jnp.array_equal(big_pos(full), jnp.power(am(full), np.int64(2**31)))
 
         pre_truncated_neg = am ** jnp.asarray(np.int64(2**31))
-        assert pre_truncated_neg._known_additivity() is None
+        assert pre_truncated_neg.known_additivity() is None
 
 
 def test_power_jit_dynamic_operands_and_structured_values():
@@ -1690,7 +1690,7 @@ def test_power_jit_dynamic_operands_and_structured_values():
     @jax.jit
     def jit_dynamic_exp(g, exp, s):
         expr = g**exp
-        traced_known.append(expr._known_additivity())
+        traced_known.append(expr.known_additivity())
         return expr(s)
 
     assert jnp.allclose(jit_dynamic_exp(am, jnp.array(2), coal), jnp.power(am(coal), 2))
@@ -1838,12 +1838,12 @@ def test_division_additivity_propagation_checks_narrow_computation_dtype():
 
     for bad_const in (1e-8, 1e5, 1_000_000, jnp.asarray(1e-8), jnp.asarray(1e5)):
         expr = am16 / bad_const
-        assert expr._known_additivity() is None
+        assert expr.known_additivity() is None
     assert jnp.isnan((am16 / 1e-8)(empty))
     assert jnp.isinf((am16 / 1e-8)(full))
 
     raw_div = _ScalarDivGame(JaxBroadcastTuple((am16,)), jnp.asarray(1e-8))
-    assert raw_div._known_additivity() is None
+    assert raw_div.known_additivity() is None
 
     strong_ok = am16 / jnp.array(1e-8, dtype=jnp.float32)
     assert strong_ok.additivity() == 1
@@ -1857,7 +1857,7 @@ def test_division_additivity_propagation_checks_narrow_computation_dtype():
     @jax.jit
     def jit_check_underflow(s: jax.Array) -> jax.Array:
         expr = am16 / closed_underflow
-        jit_known.append(expr._known_additivity())
+        jit_known.append(expr.known_additivity())
         return expr(s)
 
     assert jnp.isnan(jit_check_underflow(empty))

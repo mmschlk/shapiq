@@ -153,7 +153,7 @@ class SparseGame[
         return tuple(result)
 
     @override
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Return the stored additivity bound when ``storage_basis`` preserves additivity."""
         if self.n_players == 0:
             return 0
@@ -484,7 +484,7 @@ class SparseMoebiusGame[P, V: JaxValue = JaxValue](
         object.__setattr__(self, "_additivity", bound)
 
     @override
-    def _known_additivity(self) -> int:
+    def known_additivity(self) -> int:
         """Return the statically known Möbius additivity bound."""
         return self._additivity
 
@@ -647,7 +647,7 @@ class SparseFourierGame[P, V: JaxValue = JaxValue](
         object.__setattr__(self, "_additivity", bound)
 
     @override
-    def _known_additivity(self) -> int:
+    def known_additivity(self) -> int:
         """Return the statically known Möbius additivity bound."""
         return self._additivity
 

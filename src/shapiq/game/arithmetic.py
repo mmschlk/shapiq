@@ -328,13 +328,13 @@ class AffineGame[
         return self._value_spec().dtype
 
     @override
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Return the maximum known child additivity bound if every child has one."""
         if self.n_players == 0:
             return 0
         bounds: list[int] = []
         for game in self.games.members:
-            bound = game._known_additivity()  # noqa: SLF001 - internal O(1) bound check
+            bound = game.known_additivity()
             if bound is None:
                 return None
             bounds.append(bound)
@@ -450,13 +450,13 @@ class ProductGame[
             """Construct a product game with broadly typed stored operands."""
 
     @override
-    def _known_additivity(self) -> int | None:
-        """Return ``min(n_players, sum(g._known_additivity()))`` when all children are known."""
+    def known_additivity(self) -> int | None:
+        """Return ``min(n_players, sum(g.known_additivity()))`` when all children are known."""
         if self.n_players == 0:
             return 0
         total = 0
         for game in self.games.members:
-            bound = game._known_additivity()  # noqa: SLF001 - internal O(1) bound check
+            bound = game.known_additivity()
             if bound is None:
                 return None
             total += bound

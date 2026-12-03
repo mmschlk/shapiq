@@ -168,7 +168,7 @@ def test_non_linear_casts_do_not_propagate_known_additivity(dtype):
     child = SparseMoebiusGame(jnp.array([0.5]), players, jnp.array([[True]]), additivity=1)
     converted = CastGame(child, dtype)
     assert type(converted) is CastGame
-    assert converted._known_additivity() is None
+    assert converted.known_additivity() is None
 
 
 def test_cast_game_preserves_intermediate_casts():

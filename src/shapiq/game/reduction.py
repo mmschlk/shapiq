@@ -514,11 +514,11 @@ class SumReductionGame[
         return self._value_spec().dtype
 
     @override
-    def _known_additivity(self) -> int | None:
+    def known_additivity(self) -> int | None:
         """Return ``0`` for zero-player or empty reductions, or the child's known bound when linear."""
         if self.n_players == 0 or self.n_reduced == 0:
             return 0
-        child_bound = self.game._known_additivity()  # noqa: SLF001 - internal static bound check
+        child_bound = self.game.known_additivity()
         if child_bound is None or not self._is_linear_sum():
             return None
         return child_bound

@@ -408,7 +408,7 @@ def _coalition_to_moebius[P, V: JaxValue](
     """Compute Möbius coefficients by subset inversion, zeroing above known additivity."""
     del src_basis
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001 - internal static bound hook
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     sizes = jnp.sum(interactions, axis=-1)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1])
@@ -469,7 +469,7 @@ def _moebius_to_coalition[P, V: JaxValue](
     """Evaluate coalition values ``v(S) = sum_{T <= S, |T| <= bound} m(T)``."""
     del src_basis, dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001 - internal static bound hook
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     sizes = jnp.sum(coalitions, axis=-1)
     target_batch = jnp.broadcast_shapes(game.shape, coalitions.shape[:-1])
@@ -543,7 +543,7 @@ def _fourier_to_coalition[P, V: JaxValue](
     """Evaluate coalition values ``v(S) = sum_{|T| <= bound} (-1)**|T & S| f(T)``."""
     del src_basis, dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, coalitions.shape[:-1])
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -571,7 +571,7 @@ def _moebius_to_fourier[P, V: JaxValue](
     """Compute Fourier coefficients ``f(T) = (-1)**|T| sum_{U >= T, |U| <= bound} 2**- |U| m(U)``."""
     del src_basis, dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1])
     all_u = subset_patterns(n_players, 0, effective_bound)
@@ -602,7 +602,7 @@ def _fourier_to_moebius[P, V: JaxValue](
     """Compute Möbius coefficients ``m(U) = (-2)**|U| sum_{T >= U, |T| <= bound} f(T)``."""
     del src_basis, dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1])
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -682,7 +682,7 @@ def _wb_to_coalition[P, V: JaxValue](
     """Evaluate coalition values ``v(S) = sum_{|T| <= bound} phi_p(T) prod_{i in T} (x_i - p)``."""
     del dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, coalitions.shape[:-1], src_basis.shape)
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -711,7 +711,7 @@ def _moebius_to_wb[P, V: JaxValue](
     """Compute Weighted Banzhaf coordinates ``phi_p(T) = sum_{U >= T} p**|U - T| m(U)``."""
     del src_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1], dst_basis.shape)
     all_u = subset_patterns(n_players, 0, effective_bound)
@@ -748,7 +748,7 @@ def _wb_to_moebius[P, V: JaxValue](
     """Compute Möbius coordinates ``m(U) = sum_{T >= U} (-p)**|T - U| phi_p(T)``."""
     del dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1], src_basis.shape)
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -855,7 +855,7 @@ def _beta_to_coalition[P, V: JaxValue](
     """Evaluate coalition values ``v(S) = sum_{|T| <= bound} c_T b^{alpha, beta}_T(S)``."""
     del dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, coalitions.shape[:-1], src_basis.shape)
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -895,7 +895,7 @@ def _moebius_to_beta[P, V: JaxValue](
     """Compute Alpha-Beta / Bernoulli coordinates ``I(T) = sum_{U >= T} mu_{|U - T|} m(U)``."""
     del src_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1], dst_basis.shape)
     all_u = subset_patterns(n_players, 0, effective_bound)
@@ -931,7 +931,7 @@ def _beta_to_moebius[P, V: JaxValue](
     """Compute Möbius coordinates ``m(U) = sum_{T >= U} d_{|T - U|} I(T)`` (k-SII for Bernoulli)."""
     del dst_basis, max_order
     n_players = game.n_players
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = n_players if bound is None else min(bound, n_players)
     target_batch = jnp.broadcast_shapes(game.shape, interactions.shape[:-1], src_basis.shape)
     all_t = subset_patterns(n_players, 0, effective_bound)
@@ -1016,7 +1016,7 @@ def _sparse_moebius_to_fourier[P, V: JaxValue](
 ) -> Shaped[V, "..."]:
     """Compute Fourier coefficients directly from stored Möbius terms in ``O(nnz)``."""
     del src_basis, dst_basis
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = game.n_players if bound is None else min(bound, game.n_players)
     values = game.values
     stored = game.interactions
@@ -1051,7 +1051,7 @@ def _sparse_fourier_to_moebius[P, V: JaxValue](
 ) -> Shaped[V, "..."]:
     """Compute Möbius coefficients directly from stored Fourier terms in ``O(nnz)``."""
     del src_basis, dst_basis
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     effective_bound = game.n_players if bound is None else min(bound, game.n_players)
     values = game.values
     stored = game.interactions
@@ -1156,7 +1156,7 @@ def _sparse_beta_to_moebius[P, V: JaxValue](
         values.shape[:-1], stored.shape[:-2], interactions.shape[:-1], src_basis.shape
     )
     n_interactions = values.shape[-1]
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     max_order = game.n_players if bound is None else min(bound, game.n_players)
     params = src_basis.weight_parameters
     compute_dtype = weight_precision(*params)
@@ -1190,7 +1190,7 @@ def _sparse_moebius_to_beta[P, V: JaxValue](
         values.shape[:-1], stored.shape[:-2], interactions.shape[:-1], dst_basis.shape
     )
     n_interactions = values.shape[-1]
-    bound = game._known_additivity()  # noqa: SLF001
+    bound = game.known_additivity()
     max_order = game.n_players if bound is None else min(bound, game.n_players)
     params = dst_basis.weight_parameters
     compute_dtype = weight_precision(*params)

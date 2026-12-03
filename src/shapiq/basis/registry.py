@@ -647,7 +647,7 @@ def resolve_order_coefficients[P, V: Value](
     """Resolve static-order coefficient queries with zero-shortcuts, order hooks, and padding."""
     n_combos = math.comb(game.n_players, order)
     target_batch = jnp.broadcast_shapes(game.shape, basis.shape)
-    known = game._known_additivity()  # noqa: SLF001 - internal static additivity hook
+    known = game.known_additivity()
     if n_combos == 0 or (basis.preserves_additivity and known is not None and order > known):
         return basis.zero_like(game, (*target_batch, n_combos))
 

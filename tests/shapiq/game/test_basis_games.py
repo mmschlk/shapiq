@@ -32,7 +32,10 @@ from shapiq.value import VectorValue
 N_PLAYERS = 3
 SETS = subset_patterns(N_PLAYERS)
 TABLES = jnp.array(
-    [[0.0, 1.0, 2.0, 4.0, 3.0, 5.0, 6.0, 10.0], [1.0, -2.0, 0.5, 3.0, 2.0, 0.0, 7.0, -1.0]]
+    [
+        [0.0, 1.0, 2.0, 4.0, 3.0, 5.0, 6.0, 10.0],
+        [1.0, -2.0, 0.5, 3.0, 2.0, 0.0, 7.0, -1.0],
+    ]
 )
 
 
@@ -486,7 +489,7 @@ def test_unsigned_complex_and_narrowing_basis_edge_cases():
     assert narrow.additivity() == 2
 
 
-def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_free_known_additivity():
+def test_native_moebius_empty_batch_bounded_64p_cast_routing_and_eval_freeknown_additivity():
     # 1. Empty-batch Möbius-native game does not recurse on empty_value().
     @dataclass(frozen=True)
     class _EmptyMoebius(FinitePlayerGame[int, jax.Array]):
