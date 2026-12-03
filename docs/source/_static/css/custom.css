@@ -193,6 +193,7 @@ details.sd-dropdown {
 }
 
 .shapiq-card.sd-card {
+  overflow: hidden;
   border: 1px solid var(--shapiq-border);
   background: var(--shapiq-surface);
   box-shadow: var(--shapiq-shadow);
@@ -280,7 +281,9 @@ details.sd-dropdown {
 .shapiq-demo-featured.sd-card > img.sd-card-img-top {
   width: 100%;
   height: auto;
+  margin: 0;
   padding: 0.75rem 0.75rem 0;
+  border-radius: 0;
   background: var(--shapiq-surface-raised);
   border-bottom: 1px solid var(--shapiq-border);
 }
@@ -323,7 +326,11 @@ span.shapiq-demo-badge {
 }
 
 .shapiq-demo-card.sd-card > img.sd-card-img-top {
+  width: 100%;
+  height: auto;
+  margin: 0;
   padding: 0.6rem 0.6rem 0;
+  border-radius: 0;
   background: var(--shapiq-surface-raised);
   border-bottom: 1px solid var(--shapiq-border);
 }
