@@ -1,39 +1,55 @@
+.. role:: shapiq-demo-badge
+
 Demos
 =====
 
 .. rst-class:: shapiq-examples-lead
 
-What ``shapiq`` explains on real models and data. Every demo was computed once with ``shapiq``,
-and its page shows the result, interactive where that helps. The scripts that computed it are in
-the repository, next to its page, so that you can run it again or adapt it to your own models and
-data.
+Interactive showcases of what ``shapiq`` explains on real models and datasets. Start with the
+featured overview below to see how explanations scale from Shapley values to the full model, then
+dive into the model-specific demos underneath.
 
-Demos are not :doc:`examples <../examples>`: the examples run with every build of this
-documentation and show how to use the API, step by step. A demo is a snapshot of a computation that
-takes too long or needs too large a model to run with the docs, and it shows what comes out of it.
+Demos complement the :doc:`examples <../examples>`: while examples run during every docs build to
+teach the API, each demo is precomputed once on larger models (GNNs, TabPFN, CLIP, SigLIP 2) so you
+can explore the results interactively right in your browser. Every demo's computation scripts live
+in the repository next to its page.
 
-.. grid:: 1 1 2 2
+.. grid:: 1
    :gutter: 3
+   :class-container: shapiq-cards
 
-   .. grid-item-card:: FIxLIP: which words go with which parts of a photo?
-      :link: fixlip/index
-      :link-type: doc
-      :img-top: /_static/images/hero_fixlip_demo.png
-      :img-alt: The FIxLIP demo: a giraffe drinking at a pond and its caption, with the regions and words that together raise CLIP's similarity the most.
-
-      How well do CLIP and SigLIP 2 match a photo and its caption, and why? The interactions of
-      image regions and words of five COCO photos, explained as in FIxLIP and computed with
-      ProxySHAP.
-
-   .. grid-item-card:: From Shapley values to the full decomposition
+   .. grid-item-card:: How Much Does an Explanation Explain?
       :link: ../introduction/how-much-explained
       :link-type: doc
+      :class-card: shapiq-card shapiq-demo-featured
       :img-top: /_static/images/hero_orders_demo.png
       :img-alt: The orders demo on a wide screen: a molecule's GCN prediction explained at every order, as layers from the Shapley values to the full decomposition above the molecule and the model's mechanism; the layer of order 2 is pointed at, its explanation shown on the card beside the layers, its fit to the model (R² = 0.88) on the plot beside them.
 
-      How much of a model does an explanation explain? One prediction, explained at every order of
-      interaction, from the Shapley values to the full decomposition, which adds up to the model:
-      a molecule, houses, TabPFN and SigLIP 2, the figure built up step by step.
+      .. rst-class:: shapiq-demo-badge
+
+      :shapiq-demo-badge:`Start here`
+
+      **From Shapley values to the full model — layer by layer.** See how much of a real prediction
+      standard Shapley values capture, how pairwise and higher-order interactions close the gap, and
+      how differently GNNs, XGBoost, TabPFN, and SigLIP 2 behave inside.
+
+Deep-Dive Demos
+---------------
+
+.. grid:: 1 1 2 2
+   :gutter: 3
+   :class-container: shapiq-cards
+
+   .. grid-item-card:: FIxLIP: Which Words Go with Which Parts of a Photo?
+      :link: fixlip/index
+      :link-type: doc
+      :class-card: shapiq-card shapiq-demo-card
+      :img-top: /_static/images/hero_fixlip_demo.png
+      :img-alt: The FIxLIP demo: a giraffe drinking at a pond and its caption, with the regions and words that together raise CLIP's similarity the most.
+
+      How well do CLIP and SigLIP 2 match a photo and its caption — and why? Explore cross-modal
+      interactions between image regions and words on five COCO photos, explained with FIxLIP and
+      approximated with ProxySHAP.
 
 .. toctree::
    :hidden:
