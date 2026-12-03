@@ -16,7 +16,10 @@ from tests.shapiq_games.helpers import (
 )
 
 # examples that need an optional package to run
-_REQUIRES = {"shapiq_games.vision.image_classifier": "skimage"}
+_REQUIRES = {
+    "shapiq_games.vision.image_classifier": "skimage",
+    "shapiq_games.graph": "torch_geometric",
+}
 
 
 @pytest.mark.parametrize("name", package_modules(shapiq_games))
