@@ -39,21 +39,6 @@ Other fixes:
 - fixes `bar_plot` dropping the first feature for explanations without a base value (e.g. `min_order=1`). [#636](https://github.com/mmschlk/shapiq/pull/636)
 - fixes `waterfall_plot` highlighting only the last feature value of an interaction label. Previously, only the text after the last `=` of a label was drawn in black, so for `Age=25 x Sex=m` only `m` stood out. Now the text after each feature's `=` is black, and the text before it and the ` x ` separators are gray (for labels without `=`, the names are black and the separators gray). The `feature_names` docstring now recommends `feature=value` labels (e.g. `"Age=25"`, with `abbreviate=False`), which highlight the value, instead of the previous advice of `value=feature` labels (e.g. `"25=Age"`), which highlighted the name. Both formats still render, since the part after `=` is always the black one. [#663](https://github.com/mmschlk/shapiq/pull/663)
 
-### Documentation
-
-- replaces the static hero figure of the landing page with an interactive FIxLIP explanation: five COCO photos and their captions, explained for CLIP and SigLIP 2 (ViT-B/32, one player per patch, as in the FIxLIP paper) by precomputed ProxySHAP interactions, with the clique of FIxLIP's greedy search, the full explanation, or no explanation at all. The README shows a screenshot of it, linked to the demo. [#630](https://github.com/mmschlk/shapiq/pull/630), [#642](https://github.com/mmschlk/shapiq/pull/642), [#658](https://github.com/mmschlk/shapiq/pull/658), [#660](https://github.com/mmschlk/shapiq/pull/660), [#661](https://github.com/mmschlk/shapiq/pull/661)
-- adds a "Demos" page, before the examples, for one-time computations with `shapiq`. Each demo lives in a folder `docs/source/demos/<name>/` with its page, its assets, and the scripts that computed its data. Besides the FIxLIP demo, which shows the FIxLIP game in a few lines of code, it holds an orders demo that goes from the Shapley values to the full decomposition, for a California housing model and for photos up to order 10. [#642](https://github.com/mmschlk/shapiq/pull/642), [#655](https://github.com/mmschlk/shapiq/pull/655), [#656](https://github.com/mmschlk/shapiq/pull/656), [#657](https://github.com/mmschlk/shapiq/pull/657)
-- adds the example "Games from Machine Learning Models": a `shapiq.Game` around any model's `predict`, with SV, SII, k-SII, and FSII estimates compared against exact values. [#632](https://github.com/mmschlk/shapiq/pull/632)
-- extends the timeline of Shapley-based methods to 12 lanes and 142 cards: the papers of [#631](https://github.com/mmschlk/shapiq/issues/631), lanes for the functional ANOVA, gradient-based attribution, and regional explanations, and swimlanes that open at the latest years. The bibliography (`references.bib`) now holds only the cited works in one format, which the pre-commit hook `format-bib` applies, and can be downloaded from its page. [#639](https://github.com/mmschlk/shapiq/pull/639)
-- adds the new shapiq logo (v2) with its animation, in the README and on the landing page. [#628](https://github.com/mmschlk/shapiq/pull/628), [#629](https://github.com/mmschlk/shapiq/pull/629), [#647](https://github.com/mmschlk/shapiq/pull/647), [#648](https://github.com/mmschlk/shapiq/pull/648), [#652](https://github.com/mmschlk/shapiq/pull/652)
-- the LightGBM example uses California housing instead of an OpenML dataset. [#635](https://github.com/mmschlk/shapiq/pull/635)
-
-### Maintenance
-
-- builds the Apple Silicon wheels on `macos-15`. [#662](https://github.com/mmschlk/shapiq/pull/662)
-- the ruff pre-commit hook uses the ruff version pinned in `uv.lock`, and its findings are fixed. [#640](https://github.com/mmschlk/shapiq/pull/640)
-- bumps `pypa/gh-action-pypi-publish` to 1.14.3. [#644](https://github.com/mmschlk/shapiq/pull/644)
-
 ## v1.8.0 (2026-10-20)
 
 ### New PolySHAP Approximator [#559](https://github.com/mmschlk/shapiq/pull/559)
