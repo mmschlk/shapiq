@@ -3302,10 +3302,36 @@
     root.removeAttribute("style");
     root.innerHTML = fallbacks.get(root);
   };
+  // Example-synced setup boxes on the guide page (.orders-setup-notes): each child .orders-setup-note
+  // carries a class orders-setup-<id> (matching a tab's example id: molecule, house, tabpfn, houses,
+  // fixlip). Switching an example in any demo updates the active panel without changing box height.
+  const syncSetupNotes = (data) => {
+    const groups = [...document.querySelectorAll(".orders-setup-notes")];
+    if (!groups.length) return;
+    const byId = new Map((data?.examples ?? []).map((ex) => [ex.id, ex.of || ex.id]));
+    const show = (id) => {
+      const target = byId.get(id) ?? id;
+      for (const group of groups) {
+        const notes = [...group.querySelectorAll(".orders-setup-note")];
+        const active = notes.find((note) => note.classList.contains(`orders-setup-${target}`)) ?? notes[0];
+        for (const note of notes) {
+          const on = note === active;
+          note.classList.toggle("is-active", on);
+          note.setAttribute("aria-hidden", String(!on));
+        }
+      }
+    };
+    for (const group of groups) group.classList.add("orders-setup-ready");
+    show(data?.examples?.[0]?.id ?? "molecule");
+    document.addEventListener(EXAMPLE_EVENT, (event) => {
+      if (event.detail?.example) show(event.detail.example);
+    });
+  };
   // a demo that cannot start stops listening to the page, the window and its observers (its life
   // ends: start() ties them to it)
   // (every demo in a task of its own: the page responds, and paints, between them)
   const begin = () => {
+    syncSetupNotes(window.SHAPIQ_ORDERS);
     for (const root of roots) {
       setTimeout(() => {
         const life = new AbortController();

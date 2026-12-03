@@ -5,12 +5,6 @@
 How Much Does an Explanation Explain?
 =====================================
 
-.. rst-class:: shapiq-examples-lead
-
-Standard AI explanations score one feature at a time — missing what features do *together*. Explore
-how much of a model each order of **Shapley interactions** explains below, then follow the
-step-by-step guide.
-
 .. container:: orders-opening
 
    .. shapiq-demo:: orders
@@ -31,7 +25,9 @@ step-by-step guide.
 The Big Idea
 ------------
 
-Every explanation sits on a trade-off between **simplicity** and **faithfulness**:
+Standard AI explanations give you **one number per feature** — like Shapley values (SHAP). They are
+easy to read, but they leave out everything features do *together*. Every explanation sits on a
+trade-off between **simplicity** and **faithfulness**:
 
 - **Simple (Order 1 — Shapley values):** One score per input feature. Easy to read, but blind to
   teamwork between features.
@@ -40,21 +36,19 @@ Every explanation sits on a trade-off between **simplicity** and **faithfulness*
 - **Complete (Full decomposition):** Scores every possible group of features. **100% faithful to
   the model**, yet far too complex for a human to read.
 
-To track where we are on this spectrum, each layer is paired with a **faithfulness score**
-(:math:`R^2`, from 0 to 1) that measures how much of the model's actual behavior that explanation
-captures. **Across all five examples on this page, standard Shapley values miss a large part of
-the model — sometimes almost all of it — while adding just pairwise interactions recovers most of
-the gap.**
-
-.. note::
-
-   **All interactive figures on this page stay in sync.** Switch the example in any of them — a
-   molecule, a house priced by XGBoost or TabPFN, 2,000 houses across California, or an image and
-   its caption — and every figure below follows along.
+Each layer is paired with a **faithfulness score** (:math:`R^2`, from 0 to 1) measuring how much of
+the model's real behavior it captures. **Across all five examples on this page, standard Shapley
+values miss a large part of the model — sometimes almost all of it — while adding just pairwise
+interactions recovers most of the gap.**
 
 
 The Figure, Step by Step
 ------------------------
+
+The interactive figure at the top packs a lot into one view. Below, we build it up from scratch in
+five steps — starting from a single prediction, peeking at the model's full mechanism, and then
+adding interaction orders one layer at a time. **All interactive figures on this page stay in
+sync:** switch the example in any of them, and every figure below follows along.
 
 .. the figure of demos/orders, built up one step at a time (:step:); the figures of a page share
    their example. The hero above carries the static fallback image for browsers without JavaScript.
@@ -62,19 +56,61 @@ The Figure, Step by Step
 1. Start with a Prediction
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Every machine learning model :math:`f` turns an input :math:`x` into a prediction :math:`f(x)`:
-
-- Is this **molecule** mutagenic? *(Graph Neural Network)*
-- How much is this **house** worth? *(XGBoost or TabPFN)*
-- What are **2,000 houses** across California worth? *(XGBoost)*
-- How well does a **photo** match its caption? *(SigLIP 2)*
-
+Every machine learning model :math:`f` turns an input :math:`x` into a prediction :math:`f(x)`.
 Each input is built from individual pieces — we call them **players**: the atoms of a molecule, the
 features of a house, or the image patches and words of a caption. The question behind every
 explanation is simple: **why did the model make this prediction?**
 
+Click any of the five examples below to inspect its setup.
+
 .. shapiq-demo:: orders
    :step: problem
+
+.. container:: orders-setup-notes
+
+   .. container:: orders-setup-note orders-setup-molecule is-active
+
+      **Setup — Molecule (GCN):** A 2-layer graph convolutional network (78% test accuracy)
+      predicts whether a 30-atom molecule from Mutagenicity :cite:p:`Morris.2020` is mutagenic
+      (:math:`p = 0.996`). The **players** are the 30 atoms: hiding an atom zeroes its features
+      while keeping its bonds. Because a 2-layer GCN only mixes atoms within two hops, no
+      interaction exceeds 10 atoms, letting :class:`~shapiq.graph.GraphSHAPIQ`
+      :cite:p:`Muschalik.2025` compute the exact explanation in 7,693 model evaluations.
+
+   .. container:: orders-setup-note orders-setup-house
+
+      **Setup — One house (XGBoost):** A 300-tree XGBoost model of depth 5 (test :math:`R^2 = 0.85`)
+      predicts the price of a single house in Los Angeles ($221k). The **players** are its 8
+      tabular features: hiding a feature replaces it with values sampled from 100 training houses
+      (interventional explanations). Because tree paths split on at most 5 features,
+      :class:`~shapiq.TreeExplainer` computes the exact full decomposition up to order 5.
+
+   .. container:: orders-setup-note orders-setup-tabpfn
+
+      **Setup — One house, TabPFN:** The exact same Los Angeles house, valued at $172k by TabPFN
+      :cite:p:`Hollmann.2025`, a tabular foundation model reading 2,000 training houses in context
+      (matching XGBoost's test :math:`R^2 = 0.85`). The **players** are the same 8 features,
+      removed directly from TabPFN's context via :class:`~shapiq.imputer.TabPFNImputer`
+      :cite:p:`Rundel.2024`; with only :math:`2^8 = 256` subsets, :class:`~shapiq.ExactComputer`
+      evaluates every order up to 8 exactly.
+
+   .. container:: orders-setup-note orders-setup-houses
+
+      **Setup — All houses (XGBoost):** The same depth-5 XGBoost model explained globally across
+      2,000 California test houses ($41k to $551k). Each house is explained across its 8 features
+      with :class:`~shapiq.TreeExplainer`, and every dot on the map is colored by how much a
+      selected feature or interaction moves that home's predicted price — showing how interactions
+      behave across an entire dataset, not just one prediction.
+
+   .. container:: orders-setup-note orders-setup-fixlip
+
+      **Setup — Describing images (SigLIP 2):** SigLIP 2 :cite:p:`Tschannen.2025` scores how well a
+      photo matches its caption across three examples from our
+      :doc:`FIxLIP demo <../demos/fixlip/index>` (use the thumbnails below the input to switch
+      photos). The **players** are 64 image patches plus the caption's words (74–83 players in
+      total), as in FIxLIP :cite:p:`Baniecki.2025`. Since checking all :math:`2^{74}` subsets is
+      impossible, :class:`~shapiq.approximator.ProxySHAP` :cite:p:`Thies.2026` approximates the
+      explanation from 10,000 sampled subsets.
 
 
 2. Inside the Model: The Mechanism
@@ -185,8 +221,10 @@ Two details on the faithfulness plot reveal a lot about the model itself:
 What the Five Examples Reveal
 -----------------------------
 
-Switch between the tabs in any figure above to see how differently real models behave — and why a
-single explanation order rarely fits all of them.
+Switch between the tabs in any figure above to compare how differently real models behave — from
+tree ensembles to tabular foundation models and vision–language encoders. Across all five setups,
+standard Shapley values (Order 1) miss a large share of the model, while pairwise interactions
+(Order 2) recover most of it.
 
 .. list-table:: Faithfulness (:math:`R^2`) across the five examples
    :class: shapiq-table
@@ -236,96 +274,15 @@ single explanation order rarely fits all of them.
      - ``ProxySHAP``
      - Links words to pixels — and exposes model shortcuts.
 
-Molecule (GCN): Finding Chemical Groups, Not Just Isolated Atoms
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-This 30-atom molecule (graph 71 of Mutagenicity :cite:p:`Morris.2020`) contains three nitro groups
-(NO\ :sub:`2`), and a graph convolutional network (GCN) confidently flags it as mutagenic
-(:math:`p = 0.996`). An absent atom keeps its bonds while its features are zeroed out.
-
-- **What Shapley values see (:math:`R^2 = 0.36`):** They highlight individual nitrogen atoms, but
-  miss the chemical structure holding them together.
-- **What interactions reveal:** **Order 2** (:math:`R^2 = 0.88`) lights up the nitrogen–oxygen
-  bonds of the nitro groups. **Order 4** (:math:`R^2 = 0.998`) captures pieces of the carbon rings
-  and each nitro group together with its ring carbon — fitting the model almost perfectly.
-- **Why it stops at order 10:** Because a 2-layer GCN only mixes atoms within two bonds of each
-  other, no group of more than 10 atoms interacts. :class:`~shapiq.graph.GraphSHAPIQ`
-  :cite:p:`Muschalik.2025` exploits this to compute the exact full decomposition in **7,693 model
-  evaluations** instead of :math:`2^{30}` (over a billion).
-
-One House (XGBoost): Latitude and Longitude Only Work Together
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-A single house in Los Angeles, valued at $221k by a depth-5 XGBoost model (8 features; absent
-features take their values from 100 training houses for interventional explanations). Each layer
-draws the explanation as a tree that grows one level per order.
-
-- **What Shapley values see (:math:`R^2 = 0.36`):** They split the house's location into a positive
-  latitude and a negative longitude — missing the point that neither coordinate locates a home on
-  its own. (Among 494 test houses near downtown Los Angeles, Shapley values fit worse on this house
-  than on 94% of the others.)
-- **What interactions reveal:** Adding just the pairwise **latitude × longitude** interaction lifts
-  faithfulness from **0.36 to 0.995**. Because every tree has depth 5, no split path touches more
-  than 5 features, so the full decomposition is already exact at **order 5**.
-
-One House, TabPFN: Same Accuracy, Completely Different Reasoning
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Take the *exact same house* and predict its price with **TabPFN** :cite:p:`Hollmann.2025`, a
-tabular foundation model reading 2,000 training houses in context. On the test set, TabPFN and
-XGBoost achieve the same accuracy (:math:`R^2 = 0.85`). Inside, however, they behave completely
-differently:
-
-- **Shapley values explain almost nothing (:math:`R^2 = 0.06`).** TabPFN weighs this house's
-  features jointly rather than additively.
-- **Every order matters:** Pairs (latitude × longitude and income × rooms) jump to :math:`0.84`,
-  triples reach :math:`0.95`, order 4 reaches :math:`0.98`, and only **order 8** (all features
-  together) is exact. Because 8 features have only :math:`2^8 = 256` subsets,
-  :class:`~shapiq.imputer.TabPFNImputer` :cite:p:`Rundel.2024` (which drops absent features from
-  TabPFN's context instead of imputing them) and :class:`~shapiq.ExactComputer` compute every order
-  exactly.
-
-All 2,000 Houses (XGBoost): From One Prediction to a Whole Dataset
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Interactions do not only explain single predictions — they also reveal global patterns across a
-whole dataset. Switch to **All houses** to see 2,000 California test houses plotted on a map, each
-dot colored by how much one feature or interaction moves that home's value:
-
-- **Order 1 (:math:`R^2 = 0.79` on average; below 0.73 for a quarter of homes):** Latitude looks
-  like the biggest driver ($87,000 on average), raising southern California homes and lowering
-  northern ones, while longitude pulls the opposite way.
-- **Order 2 (:math:`R^2 = 0.996` on average):** Point at **Lat × Long** (or any other row) in the
-  list beside the map to see California's true geographic price pattern snap into focus across the
-  coastline and cities. Hover any dot to inspect that individual house. As before, the depth-5
-  trees make **5-FSII** exact.
-
-Describing Images (SigLIP 2): Linking Words to Pixels — and Catching Shortcuts
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Behind the **Describing images** tab sit three photo–caption pairs from our dedicated
-:doc:`FIxLIP demo <../demos/fixlip/index>`, explained for SigLIP 2 :cite:p:`Tschannen.2025`
-(64 image patches plus the caption's words, as in FIxLIP :cite:p:`Baniecki.2025`, approximated from
-10,000 subsets with :class:`~shapiq.approximator.ProxySHAP` :cite:p:`Thies.2026`). Use the
-thumbnail picker under the input card to explore all three:
-
-- **Elephant & egret** (:math:`R^2`: 0.68 → 0.85 → 0.92; estimation gap 0.08): Pairs connect
-  *"bird"* and *"white"* directly to the egret's patch and *"elephant"* to the curled trunk.
-- **Giraffe at a pond** (:math:`R^2`: 0.22 → 0.69 → 0.78; estimation gap 0.22): Pairs link
-  *"giraffe"* to the giraffe's head — **and also positively to a dead tree in the background**
-  where no giraffe exists, exposing a visual shortcut in the model.
-- **"Juice Theory" sign & traffic light** (:math:`R^2`: 0.28 → 0.60 → 0.77; estimation gap 0.23):
-  Pairs match *"traffic"* and *"light"* to the red light and *"juice"*/*"theory"* to specific
-  letters on the sign (*J*/*u* and *RY*) — yet reveal that *"theory"* interacts *negatively* with
-  the letters *E* and *O*. Because these captions are longer than the elephant's, their proxies
-  leave a slightly wider estimation gap.
-
 
 ----
 
 
 Under the Hood
 --------------
+
+This section covers the technical details behind the demo: how the faithfulness score is defined
+and what trade-offs to keep in mind when choosing an interaction order.
 
 How Faithfulness (:math:`R^2`) Is Measured
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -511,24 +468,11 @@ core snippet for each model family:
          )
          full = explainer.explain_function(np.ones((1, n)))
 
-Reproducing the Demo Data
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-All scripts that generated the demo's precomputed data live in
-`docs/source/demos/orders/compute <https://github.com/mmschlk/shapiq/tree/main/docs/source/demos/orders/compute>`__,
-alongside a README explaining how to run them:
-
-.. code-block:: bash
-
-   python molecule.py      # train the GCN and explain the molecule at every order
-   python housing.py       # train XGBoost and explain one house and 2,000 houses
-   python house_tabpfn.py  # explain the house with TabPFN across all 256 feature subsets
-   python fixlip.py        # evaluate SigLIP 2 on 10,512 coalitions and fit ProxySHAP
-   python pack.py          # pack everything into ../assets/data.js
-
 
 Where to Go Next
 ----------------
+
+Ready to dig deeper into interaction indices, vision–language explanations, or your own models?
 
 .. grid:: 1 1 3 3
    :gutter: 3

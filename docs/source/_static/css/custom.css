@@ -351,15 +351,78 @@ span.shapiq-demo-badge {
 
 /* -- Orders demo guide (introduction/how-much-explained.rst) ------------------------------------ */
 
+/* Match the FIxLIP demo page's centered talk-style title over a short amber bar. */
+article[role="main"] section:has(> .orders-opening) > h1 {
+  position: relative;
+  clear: both;
+  margin-top: 0;
+  margin-bottom: 0.75rem;
+  font-size: 1.75rem;
+  text-align: center;
+  text-wrap: balance;
+  letter-spacing: -0.02em;
+}
+
+article[role="main"] section:has(> .orders-opening) > h1::after {
+  content: "";
+  display: block;
+  width: 2.25rem;
+  height: 3px;
+  margin: 0.7rem auto 0;
+  border-radius: 2px;
+  background: var(--shapiq-amber);
+}
+
+article[role="main"] section:has(> .orders-opening) > h1 > a.headerlink {
+  position: absolute;
+  margin-left: 0.3em;
+}
+
+@media (min-width: 40rem) {
+  article[role="main"] section:has(> .orders-opening) > h1 {
+    font-size: min(1.9rem, calc((100vw - 2rem) / 22));
+    white-space: nowrap;
+  }
+}
+
+/* First screen: give the hero demo the viewport, with the jump link pinned cleanly at the bottom. */
 .orders-opening {
   display: flex;
   flex-direction: column;
+  min-height: calc(100vh - var(--orders-opening-guess, 8.25rem));
+  min-height: calc(100svh - var(--orders-opening-guess, 8.25rem));
+}
+
+@media (max-width: 67em) {
+  .orders-opening {
+    --orders-opening-guess: 11.3rem;
+  }
+}
+
+.orders-opening > .orders-demo {
+  margin-top: auto;
+  margin-bottom: auto;
 }
 
 article[role="main"] .orders-opening > p.orders-more {
-  margin: 0.25rem 0 0;
-  padding: 0.75rem 0 0.5rem;
+  margin: 0;
+  padding: 1rem 0 0.6rem;
   text-align: center;
+}
+
+@media (min-width: 40rem) {
+  article[role="main"] .orders-opening > p.orders-more {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-top: 1.75rem;
+    background: linear-gradient(to bottom, transparent, var(--color-background-primary, #ffffff) 55%);
+    pointer-events: none;
+  }
+
+  article[role="main"] .orders-opening > p.orders-more a.reference {
+    pointer-events: auto;
+  }
 }
 
 article[role="main"] p.orders-more a.reference,
@@ -368,9 +431,9 @@ article[role="main"] p.orders-more a.reference:hover {
   flex-direction: column;
   align-items: center;
   gap: 0.2rem;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.12em;
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   text-decoration: none;
   text-shadow: none;
@@ -410,9 +473,70 @@ article[role="main"] p.orders-more a::after {
   }
 }
 
-article[role="main"] section.orders-summary,
+/* Summary box styled like FIxLIP's amber abstract box. */
+article[role="main"] section.orders-summary {
+  margin: 2rem 0 2.5rem;
+  padding: 1.1rem 1.4rem 0.6rem;
+  border: 1.5px solid var(--shapiq-amber);
+  border-radius: var(--shapiq-radius, 12px);
+  background: var(--shapiq-amber-soft);
+  font-size: 0.95em;
+  scroll-margin-top: 1.25rem;
+}
+
 article[role="main"] section.orders-summary > span[id] {
   scroll-margin-top: 1.25rem;
+}
+
+article[role="main"] section.orders-summary > h2 {
+  margin: 0 0 0.6rem;
+  padding: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--shapiq-amber-ink);
+}
+
+article[role="main"] section.orders-summary > p {
+  margin: 0 0 0.75rem;
+}
+
+article[role="main"] section.orders-summary > ul {
+  margin: 0 0 0.75rem;
+}
+
+article[role="main"] section:has(> .orders-opening) hr.docutils {
+  margin: 2.25rem 0;
+}
+
+/* Amber-underlined prose links on the orders guide page, matching FIxLIP. */
+article[role="main"]:has(.orders-opening) :is(p, li, td, figcaption) a.reference:not(.sd-stretched-link) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(1.5px, 0.09em);
+  text-underline-offset: 0.18em;
+  transition:
+    text-decoration-thickness var(--shapiq-duration) var(--shapiq-ease),
+    text-shadow var(--shapiq-duration) var(--shapiq-ease);
+}
+
+article[role="main"]:has(.orders-opening) :is(p, li, td, figcaption) a.reference:not(.sd-stretched-link):hover {
+  color: inherit;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(2.5px, 0.16em);
+  text-shadow: 0.06em 0.06em 0.03em var(--shapiq-amber);
+}
+
+article[role="main"]:has(.orders-opening) :is(p, li, td, figcaption) a.reference code {
+  color: inherit;
+}
+
+article[role="main"]:has(.orders-opening) p.orders-more a.reference,
+article[role="main"]:has(.orders-opening) p.orders-more a.reference:hover {
+  text-decoration: none;
+  text-shadow: none;
 }
 
 @media (max-width: 67em) {
@@ -423,6 +547,11 @@ article[role="main"] section.orders-summary > span[id] {
 }
 
 @media print {
+  .orders-opening {
+    display: block;
+    min-height: 0;
+  }
+
   article[role="main"] .orders-opening > p.orders-more {
     display: none;
   }
@@ -467,6 +596,53 @@ body[data-theme="dark"] article[role="main"] .orders-orange {
   body:not([data-theme="light"]) article[role="main"] .orders-orange {
     color: #ffa23f;
   }
+}
+
+/* Dynamic setup info box in Step 1: follows the example chosen in the demo without layout jump.
+   Extra top margin leaves room for the photo thumbnails hanging under "Describing images". */
+div.docutils.orders-setup-notes {
+  margin: 2.35rem 0 1.75rem;
+  padding: 0.95rem 1.2rem;
+  border: 1px solid var(--shapiq-border);
+  border-left: 4px solid var(--shapiq-amber);
+  border-radius: var(--shapiq-radius-small);
+  background: var(--shapiq-surface-raised);
+}
+
+div.docutils.orders-setup-notes.orders-setup-ready {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+div.docutils.orders-setup-notes.orders-setup-ready > .orders-setup-note {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--shapiq-duration) var(--shapiq-ease),
+    visibility 0s linear var(--shapiq-duration);
+}
+
+div.docutils.orders-setup-notes.orders-setup-ready > .orders-setup-note.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--shapiq-duration) var(--shapiq-ease),
+    visibility 0s linear 0s;
+}
+
+div.docutils.orders-setup-notes > .orders-setup-note > p {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.6;
+}
+
+div.docutils.orders-setup-notes:not(.orders-setup-ready) > .orders-setup-note + .orders-setup-note {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--shapiq-border);
 }
 
 /* full-width tables of the custom pages */
