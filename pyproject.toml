@@ -374,4 +374,10 @@ dev = [
 # Not a dependency: treelite only enters the environment through woodelf-explainer.
 # Wheels before 4.7.1 cannot find Homebrew's libomp on macOS
 # (https://github.com/dmlc/treelite/issues/678); drop this once woodelf pins it.
-constraint-dependencies = ["treelite>=4.7.1"]
+# torch 2.15 and torchvision 0.29 are the first with Python 3.15 wheels, but the tests on
+# macOS segfault in LightGBM next to them, so the lock keeps the older ones before 3.15.
+constraint-dependencies = [
+    "treelite>=4.7.1",
+    "torch<2.10; python_version < '3.15'",
+    "torchvision<0.25; python_version < '3.15'",
+]
