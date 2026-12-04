@@ -14,11 +14,12 @@ teach the API, each demo is precomputed once on larger models (GNNs, TabPFN, CLI
 can explore the results interactively right in your browser. Every demo's computation scripts live
 in the repository next to its page.
 
-.. grid:: 1
+.. grid::
    :gutter: 3
    :class-container: shapiq-cards
 
    .. grid-item-card:: How Much Does an Explanation Explain?
+      :columns: 12
       :link: ../introduction/how-much-explained
       :link-type: doc
       :class-card: shapiq-card shapiq-demo-featured
@@ -33,14 +34,8 @@ in the repository next to its page.
       expressivity–interpretability trade-off across GNNs, XGBoost, TabPFN, and SigLIP 2, and see
       how faithfully each interaction order captures the underlying model.
 
-Model-Specific Demos
---------------------
-
-.. grid:: 1 1 2 2
-   :gutter: 3
-   :class-container: shapiq-cards
-
    .. grid-item-card:: FIxLIP: Which Words Go with Which Parts of a Photo?
+      :columns: 12 12 6 6
       :link: fixlip/index
       :link-type: doc
       :class-card: shapiq-card shapiq-demo-card

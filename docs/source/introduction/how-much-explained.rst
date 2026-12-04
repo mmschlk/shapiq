@@ -302,7 +302,7 @@ drawn from the **Shapley distribution** (the weighting used by KernelSHAP): a co
 In many games, much of the variance in :math:`v(S)` depends only on how many players are present
 rather than which specific players are included. For the molecule, coalition size alone explains
 98% of the output variance, which would make a standard :math:`R^2` appear artificially high. The
-demo therefore reports **:math:`R^2` beyond coalition size**, comparing the explanation's squared
+demo therefore reports :math:`R^2` beyond coalition size, comparing the explanation's squared
 error against the variance among coalitions of the same size:
 
 .. math::
@@ -315,10 +315,10 @@ across coalitions of size :math:`s`.
 
 In words:
 
-- **:math:`R^2 = 0`** means the explanation predicts no better than the average output for a
-  coalition of size :math:`|S|`.
-- **:math:`R^2 = 1`** means the explanation reproduces the game output on every coalition exactly.
-- Under these weights, **FSII of order :math:`k`** :cite:p:`Tsai.2022` minimizes the numerator
+- :math:`R^2 = 0` means the explanation predicts no better than the average output for a coalition
+  of size :math:`|S|`.
+- :math:`R^2 = 1` means the explanation reproduces the game output on every coalition exactly.
+- Under these weights, **FSII** of order :math:`k` :cite:p:`Tsai.2022` minimizes the numerator
   among all order-:math:`k` explanations. For exact explanations, :math:`R^2` is monotonically
   non-decreasing with order :math:`k`, and the full Möbius decomposition :cite:p:`Grabisch.1999`
   achieves :math:`R^2 = 1`.
