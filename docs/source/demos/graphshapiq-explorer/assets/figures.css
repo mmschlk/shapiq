@@ -1,0 +1,4135 @@
+/* The figures of the GraphSHAP-IQ explorer's page (figures.js, demos/graphshapiq-explorer/index.rst),
+   and the boxes of its write-up, in the system of the FIxLIP page (fixlip/assets/figures.css). A
+   figure sits open on the page, as the demo. Amber is the color of the docs (tokens.css): it marks
+   what a figure points at and the series of GraphSHAP-IQ in a chart. Red raises the log-odds and
+   blue lowers them, as in the explorer. Everything else is ink and gray. The classes of the figures
+   start with gsqf- (the explorer's own start with gsq-). Every figure has a marked section of its
+   own at the end of this file. */
+
+.graphshapiq-explorer-figure {
+  clear: both;
+  /* a figure is narrower than the text around it, and sits in the middle of the column */
+  max-width: var(--gsqf-figure-width, 38rem);
+  margin: 2rem auto 2.25rem;
+  container-type: inline-size; /* the layout follows the figure's width, not the window's */
+  -webkit-tap-highlight-color: transparent;
+  --gsqf-ink: var(--color-foreground-primary, #1b1e27);
+  --gsqf-muted: var(--shapiq-text-muted, #5b6275);
+  --gsqf-line: var(--shapiq-border, #e2e6f3);
+  --gsqf-raised: var(--shapiq-surface-raised, #f7f8fc);
+  --gsqf-page: var(--color-background-primary, #ffffff);
+  --gsqf-type: 1; /* the small texts of a figure are larger by this on a narrow page */
+  --gsqf-masked: #c9cdd8; /* a masked atom: the gray of the baseline */
+  --gsqf-gray: #9299ab; /* the series that are not GraphSHAP-IQ's */
+  --gsqf-red: #ff0d57; /* as the explorer and shapiq's plots */
+  --gsqf-blue: #1e88e5;
+  --gsqf-red-text: #d6003f; /* red and blue for values in text, darker than the marks */
+  --gsqf-blue-text: #1565c0;
+  --gsqf-lasso: color-mix(in srgb, var(--shapiq-amber, #f5a300) 45%, var(--gsqf-page)); /* the pattern */
+  --gsqf-ease: var(--shapiq-ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+  --gsqf-duration: var(--shapiq-duration, 220ms);
+}
+
+body[data-theme="dark"] .graphshapiq-explorer-figure {
+  --gsqf-masked: #3d414e;
+  --gsqf-gray: #737a8e;
+  --gsqf-red-text: #ff3d74;
+  --gsqf-blue-text: #4ba3f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .graphshapiq-explorer-figure {
+    --gsqf-masked: #3d414e;
+    --gsqf-gray: #737a8e;
+    --gsqf-red-text: #ff3d74;
+    --gsqf-blue-text: #4ba3f0;
+  }
+}
+
+/* Before the script has drawn a figure, its stage keeps about the figure's room (--gsqf-guess, set
+   in a figure's own section), and a figure that follows the molecule the room of its selector over
+   it and of its dots under it on a narrow page, so the page does not jump while it loads.
+   figures.js draws the figures as soon as it runs and then reserves the highest molecule's room. */
+@media (scripting: enabled) {
+  .graphshapiq-explorer-figure:not(.gsqf-ready) .graphshapiq-explorer-figure-stage {
+    min-height: var(--gsqf-guess, 14rem);
+  }
+
+  /* (padding, not a margin of the stage, which would collapse with the figure's) */
+  .graphshapiq-explorer-figure:not(.gsqf-ready):not([data-figure="arrangement"], [data-figure="paper-approximation"], [data-figure="orders"], [data-figure="mechanism"], [data-figure="stories"]) {
+    padding-top: 3rem; /* .gsqf-bar: 2.3rem and its margin */
+  }
+}
+
+/* A figure is drawn into a layer of its stage. While one molecule fades into the next, the layers
+   of both lie in the same cell, so the stage is as high as the higher one and nothing below moves. */
+.graphshapiq-explorer-figure-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* a swipe sideways goes to the next molecule (figures.js), up or down scrolls the page */
+  touch-action: pan-y pinch-zoom;
+}
+
+.gsqf-layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+/* the drawings of all molecules that the frame measures, unseen (figures.js, reserveStage) */
+.gsqf-layer.gsqf-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* From one molecule to the next (figures.js, morph): a part of the drawing before that is the same
+   in the new one is hidden at once, and a part that changes fades out before its successor fades in. */
+.gsqf-gone {
+  visibility: hidden;
+}
+
+.gsqf-out {
+  animation: gsqf-out 140ms ease-out both;
+}
+
+.gsqf-in {
+  animation: gsqf-in 220ms ease-out 140ms both;
+}
+
+@keyframes gsqf-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes gsqf-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.graphshapiq-explorer-figure-missing {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--gsqf-muted);
+}
+
+.graphshapiq-explorer-figure figcaption {
+  margin-top: 0.7rem;
+  font-size: calc(0.88rem * var(--gsqf-type, 1));
+  line-height: 1.5;
+  color: var(--gsqf-muted);
+}
+
+.graphshapiq-explorer-figure figcaption p {
+  margin: 0;
+}
+
+.graphshapiq-explorer-figure figcaption strong {
+  color: var(--gsqf-ink);
+}
+
+/* where a caption says on which side a panel lies: the roles graphshapiq-wide and graphshapiq-narrow
+   hold the word for panels side by side and the word for stacked panels, and one of the two shows */
+.graphshapiq-explorer-figure figcaption .graphshapiq-narrow {
+  display: none;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure figcaption .graphshapiq-wide {
+    display: none;
+  }
+
+  .graphshapiq-explorer-figure figcaption .graphshapiq-narrow {
+    display: inline;
+  }
+}
+
+/* a symbol inside the bold lead of a caption, in italics (the role graphshapiq-lead of the page) */
+.graphshapiq-explorer-figure figcaption .graphshapiq-lead {
+  font-weight: bold;
+  font-style: italic;
+  color: var(--gsqf-ink);
+}
+
+/* color words of the page and of the figures (the roles graphshapiq-red and graphshapiq-blue) */
+.gsqf-up,
+article[role="main"] .graphshapiq-red {
+  color: var(--gsqf-red-text, #d6003f);
+}
+
+.gsqf-down,
+article[role="main"] .graphshapiq-blue {
+  color: var(--gsqf-blue-text, #1565c0);
+}
+
+body[data-theme="dark"] article[role="main"] .graphshapiq-red {
+  color: #ff3d74;
+}
+
+body[data-theme="dark"] article[role="main"] .graphshapiq-blue {
+  color: #4ba3f0;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) article[role="main"] .graphshapiq-red {
+    color: #ff3d74;
+  }
+
+  body:not([data-theme="light"]) article[role="main"] .graphshapiq-blue {
+    color: #4ba3f0;
+  }
+}
+
+/* -- the selector: the molecule shown, and the others to choose from ---------------------------- */
+
+.gsqf-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.3rem;
+  margin-bottom: 0.7rem;
+}
+
+.gsqf-shown {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(0.8rem * var(--gsqf-type, 1));
+  line-height: 1.3;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-shown strong {
+  margin-right: 0.45em;
+  font-weight: 650;
+  color: var(--gsqf-ink);
+}
+
+/* the molecule, shown where the thumbnails are not */
+.gsqf-shown-tile {
+  display: none;
+  flex: none;
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 7px;
+  background: var(--gsqf-raised);
+}
+
+.gsqf-tiles {
+  display: flex;
+  flex: none;
+  gap: 0.25rem;
+}
+
+.gsqf-tile-button {
+  width: 2.3rem;
+  height: 2.3rem;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  background: var(--gsqf-raised);
+  opacity: 0.5;
+  cursor: pointer;
+  transition:
+    opacity var(--gsqf-duration) var(--gsqf-ease),
+    border-color var(--gsqf-duration) var(--gsqf-ease),
+    transform 120ms var(--gsqf-ease);
+}
+
+:is(.gsqf-tile-button, .gsqf-shown-tile) svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+:is(.gsqf-tile-button, .gsqf-shown-tile) svg line {
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.3px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+:is(.gsqf-tile-button, .gsqf-shown-tile) svg circle {
+  fill: var(--gsqf-ink);
+}
+
+.gsqf-tile-button:hover,
+.gsqf-tile-button[aria-pressed="true"] {
+  opacity: 1;
+}
+
+.gsqf-tile-button[aria-pressed="true"] {
+  border-color: var(--gsqf-ink);
+}
+
+.gsqf-tile-button:active {
+  transform: scale(0.95);
+}
+
+.graphshapiq-explorer-figure :is(.gsqf-tile-button, .gsqf-dot-button):focus-visible {
+  outline: 2px solid var(--gsqf-ink);
+  outline-offset: 2px;
+}
+
+/* on a narrow page, dots under the figure in place of the thumbnails, the one shown dark (as the
+   FIxLIP page's figures and the explorer) */
+.gsqf-dots {
+  display: none;
+  justify-content: center;
+  margin-top: 0.4rem;
+}
+
+/* what the first figure says under its dots, on a touch screen, until it was swiped */
+.gsqf-hint {
+  display: none;
+  margin: 0;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-dot-button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.gsqf-dot-button::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gsqf-gray);
+  opacity: 0.55;
+  transition:
+    background var(--gsqf-duration) var(--gsqf-ease),
+    scale var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-dot-button[aria-pressed="true"]::before {
+  background: var(--gsqf-ink);
+  opacity: 1;
+  scale: 1.3;
+}
+
+@container (max-width: 34rem) {
+  .gsqf-tiles {
+    display: none;
+  }
+
+  .gsqf-dots {
+    display: flex;
+  }
+
+  @media (hover: none) {
+    .gsqf-hint {
+      display: block;
+    }
+  }
+
+  .gsqf-shown-tile {
+    display: block;
+  }
+
+  /* the name and the question on two lines, in one height for all molecules */
+  .gsqf-shown strong {
+    display: block;
+  }
+
+  .gsqf-bar {
+    gap: 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+
+  /* On a phone, the small texts of a figure are read at arm's length: labels, legends and the texts
+     of the charts are an eighth larger (figures.js gives the charts wider margins), and the caption
+     comes close to the text of the page. */
+  .graphshapiq-explorer-figure > * {
+    --gsqf-type: 1.12;
+  }
+
+  .graphshapiq-explorer-figure > figcaption {
+    --gsqf-type: 1.07;
+  }
+}
+
+@media (scripting: enabled) {
+  @container (max-width: 34rem) {
+    /* the room of the dots under a figure that follows the molecule, before it is drawn */
+    .graphshapiq-explorer-figure:not(.gsqf-ready):not([data-figure="arrangement"], [data-figure="paper-approximation"], [data-figure="orders"], [data-figure="mechanism"], [data-figure="stories"]) {
+      padding-top: 2.93rem; /* the bar of a narrow figure: two lines of its label */
+    }
+
+    .graphshapiq-explorer-figure:not(.gsqf-ready):not([data-figure="arrangement"], [data-figure="paper-approximation"], [data-figure="orders"], [data-figure="mechanism"], [data-figure="stories"])
+      > figcaption {
+      margin-top: calc(0.7rem + 2.65rem); /* .gsqf-dots: 2.25rem and its margin */
+    }
+  }
+}
+
+/* -- the motif: a molecule as the explorer and shapiq's si_graph_plot draw it (figures.js) ------- */
+
+.gsqf-molecule {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.gsqf-molecule .gsqf-bond {
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-molecule .gsqf-disc {
+  fill: var(--gsqf-page);
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.4px;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-molecule .gsqf-tint {
+  stroke: none;
+}
+
+.gsqf-molecule .gsqf-letter {
+  fill: var(--gsqf-ink);
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.gsqf-molecule .gsqf-number {
+  fill: var(--gsqf-muted);
+  text-anchor: middle;
+  dominant-baseline: central;
+  font-variant-numeric: tabular-nums;
+}
+
+/* a masked atom: gray, the baseline the GNN sees, with a faint letter */
+.gsqf-molecule .gsqf-masked .gsqf-disc {
+  fill: var(--gsqf-masked);
+  stroke: var(--gsqf-muted);
+}
+
+.gsqf-molecule .gsqf-masked .gsqf-letter {
+  opacity: 0.45;
+}
+
+/* the atoms that a figure does not point at */
+.gsqf-molecule .gsqf-faded {
+  opacity: 0.3;
+}
+
+/* an atom that a figure points at: an amber frame */
+.gsqf-molecule .gsqf-frame {
+  fill: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-molecule .gsqf-halo,
+.gsqf-molecule .gsqf-edge path {
+  stroke: none; /* a hyperedge's ends and bands share one opacity, so overlaps are not darker */
+}
+
+.gsqf-molecule .gsqf-lasso-out {
+  fill: var(--gsqf-lasso);
+  stroke: var(--gsqf-lasso);
+  stroke-linecap: round;
+}
+
+.gsqf-molecule .gsqf-lasso-in {
+  fill: var(--gsqf-page);
+  stroke: var(--gsqf-page);
+  stroke-linecap: round;
+}
+
+/* -- panels side by side -------------------------------------------------------------------------- */
+
+.gsqf-columns {
+  display: grid;
+  gap: 1.1rem 1.2rem;
+  align-items: start;
+}
+
+.gsqf-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.gsqf-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.gsqf-four {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.gsqf-five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1.1rem 0.8rem;
+}
+
+.gsqf-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.gsqf-title {
+  margin: 0;
+  font-size: calc(0.82rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-reading {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.4rem;
+  margin: 0;
+  line-height: 1.3;
+}
+
+.gsqf-reading span {
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+}
+
+.gsqf-reading strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.3rem 1.1rem;
+  margin: 0.6rem 0 0;
+  font-size: calc(0.78rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+}
+
+.gsqf-swatch {
+  display: inline-block;
+  width: 0.95rem;
+  height: 0.55rem;
+  margin-right: 0.4rem;
+  border-radius: 2px;
+}
+
+.gsqf-swatch.gsqf-amber {
+  background: var(--shapiq-amber);
+}
+
+.gsqf-swatch.gsqf-gray {
+  background: var(--gsqf-gray);
+}
+
+.gsqf-swatch.gsqf-ink {
+  background: var(--gsqf-ink);
+}
+
+.gsqf-swatch.gsqf-red {
+  background: var(--gsqf-red);
+}
+
+.gsqf-swatch.gsqf-blue {
+  background: var(--gsqf-blue);
+}
+
+.gsqf-swatch.gsqf-masked {
+  background: var(--gsqf-masked);
+}
+
+.gsqf-swatch.gsqf-round {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+}
+
+.gsqf-swatch:is(.gsqf-solid, .gsqf-dashed) {
+  height: 0;
+  border-top: 2px solid var(--gsqf-muted);
+  border-radius: 0;
+  background: none;
+  vertical-align: middle;
+}
+
+.gsqf-swatch.gsqf-dashed {
+  border-top-style: dashed;
+}
+
+@container (max-width: 34rem) {
+  /* three panels under each other */
+  .gsqf-three {
+    grid-template-columns: minmax(0, 17rem);
+    justify-content: center;
+    gap: 1.6rem;
+  }
+
+  .gsqf-four,
+  .gsqf-five {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gsqf-two:not(.gsqf-keep) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* -- sliders -------------------------------------------------------------------------------------- */
+
+.gsqf-slider {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.5rem 0 0;
+  font-size: calc(0.78rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+}
+
+/* The slider is drawn here and not by the browser, which darkens its own while it is pressed. */
+.gsqf-slider input {
+  --gsqf-at: calc(8px + var(--gsqf-part, 0) * (100% - 16px)); /* the middle of the thumb */
+  flex: 1;
+  min-width: 0;
+  height: 1.75rem; /* a target for a finger */
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.gsqf-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--shapiq-amber) var(--gsqf-at), var(--gsqf-line) var(--gsqf-at));
+}
+
+.gsqf-slider input::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(to right, var(--shapiq-amber) var(--gsqf-at), var(--gsqf-line) var(--gsqf-at));
+}
+
+.gsqf-slider input::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--shapiq-amber);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.gsqf-slider input::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--shapiq-amber);
+}
+
+.gsqf-slider input:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--shapiq-amber);
+  outline-offset: 2px;
+}
+
+.gsqf-slider output {
+  min-width: 1.6em;
+  font-size: 0.95rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--gsqf-ink);
+}
+
+/* -- segmented toggle pills and inline molecule nudges -------------------------------------------- */
+
+.gsqf-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 999px;
+  background: var(--gsqf-raised);
+}
+
+.gsqf-toggle-btn {
+  padding: 0.3rem 0.85rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: calc(0.78rem * var(--gsqf-type, 1));
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--gsqf-muted);
+  cursor: pointer;
+  transition:
+    background var(--gsqf-duration) var(--gsqf-ease),
+    color var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-toggle-btn:hover {
+  color: var(--gsqf-ink);
+}
+
+.gsqf-toggle-btn[aria-pressed="true"] {
+  background: var(--shapiq-amber, #f5a300);
+  color: #1b1e27;
+  font-weight: 650;
+}
+
+.gsqf-toggle-btn:focus-visible {
+  outline: 2px solid var(--gsqf-ink);
+  outline-offset: 2px;
+}
+
+.gsqf-nudge {
+  display: flex;
+  justify-content: center;
+  margin-top: 0.65rem;
+}
+
+.gsqf-nudge[hidden] {
+  display: none;
+}
+
+.gsqf-nudge-btn {
+  padding: 0.32rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--shapiq-amber, #f5a300) 55%, var(--gsqf-line));
+  border-radius: 999px;
+  background: var(--shapiq-amber-soft, rgba(245, 163, 0, 0.12));
+  font: inherit;
+  font-size: calc(0.76rem * var(--gsqf-type, 1));
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--shapiq-amber-ink, #8c5800);
+  cursor: pointer;
+  transition:
+    background var(--gsqf-duration) var(--gsqf-ease),
+    border-color var(--gsqf-duration) var(--gsqf-ease),
+    transform 120ms var(--gsqf-ease);
+}
+
+.gsqf-nudge-btn:hover {
+  background: color-mix(in srgb, var(--shapiq-amber, #f5a300) 24%, var(--gsqf-page));
+  border-color: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-nudge-btn:active {
+  transform: scale(0.98);
+}
+
+.gsqf-nudge-btn:focus-visible {
+  outline: 2px solid var(--shapiq-amber, #f5a300);
+  outline-offset: 2px;
+}
+
+/* -- charts ------------------------------------------------------------------------------------------- */
+
+.gsqf-plot {
+  min-width: 0;
+}
+
+.gsqf-chart {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.gsqf-chart text {
+  fill: var(--gsqf-muted);
+  font-size: calc(11.5px * var(--gsqf-type, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-chart .gsqf-strong {
+  fill: var(--gsqf-ink);
+  font-weight: 650;
+}
+
+.gsqf-axis {
+  stroke: var(--gsqf-muted);
+  stroke-width: 1;
+}
+
+.gsqf-grid {
+  stroke: var(--gsqf-line);
+  stroke-width: 1;
+}
+
+/* a reference: a dashed line */
+.gsqf-mark {
+  stroke: var(--gsqf-muted);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+
+.gsqf-chart :is(rect, circle, polygon).gsqf-amber {
+  fill: var(--shapiq-amber);
+}
+
+.gsqf-chart :is(rect, circle, polygon).gsqf-gray {
+  fill: var(--gsqf-gray);
+}
+
+.gsqf-chart :is(rect, circle, polygon).gsqf-ink {
+  fill: var(--gsqf-ink);
+}
+
+.gsqf-chart :is(rect, circle, polygon).gsqf-red {
+  fill: var(--gsqf-red);
+}
+
+.gsqf-chart :is(rect, circle, polygon).gsqf-blue {
+  fill: var(--gsqf-blue);
+}
+
+.gsqf-chart :is(line, path).gsqf-amber {
+  stroke: var(--shapiq-amber);
+}
+
+.gsqf-chart :is(line, path).gsqf-gray {
+  stroke: var(--gsqf-gray);
+}
+
+.gsqf-chart :is(line, path).gsqf-ink {
+  stroke: var(--gsqf-ink);
+}
+
+.gsqf-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gsqf-line.gsqf-dashed {
+  stroke-dasharray: 1.5 4.5;
+}
+
+.gsqf-area {
+  fill: var(--shapiq-amber-soft);
+}
+
+/* what a slider points at in a chart */
+.gsqf-guide {
+  stroke: var(--gsqf-ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+/* what a chart points at: an ink dot with a ring in the page's color (morph slides it) */
+.gsqf-dot {
+  fill: var(--gsqf-ink);
+  stroke: var(--gsqf-page);
+  stroke-width: 2;
+}
+
+.gsqf-point {
+  fill-opacity: 0.5;
+}
+
+/* -- the page: numbers of the captions, tables, the summary and the citation ------------------------ */
+
+/* the number of a figure or a table, in front of its caption (shapiq_demos.py) */
+article[role="main"] .caption-number {
+  font-weight: 700;
+  color: var(--shapiq-amber);
+}
+
+/* as the figures: narrower than the text, with a caption in their style */
+/* (this style sheet is only on pages with the explorer's figures) */
+article[role="main"] .table-wrapper.container {
+  max-width: var(--gsqf-figure-width, 38rem);
+  margin: 2rem auto 2.25rem;
+  padding-inline: 0;
+}
+
+article[role="main"] .table-wrapper table.docutils caption {
+  margin-bottom: 0.6rem;
+  font-size: 0.88rem;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--shapiq-text-muted, #5b6275);
+}
+
+article[role="main"] .table-wrapper table.docutils caption strong {
+  color: var(--color-foreground-primary, #1b1e27);
+}
+
+@media (max-width: 36rem) {
+  article[role="main"] .table-wrapper table.docutils caption {
+    font-size: 0.94rem;
+  }
+}
+
+/* The summary is set like the abstract of a paper, in a box of its own in the amber of the docs, and
+   so is the box at the end of the page that says how to cite the method (rst-class
+   graphshapiq-summary and graphshapiq-citation on their sections). */
+article[role="main"] section:is(.graphshapiq-summary, .graphshapiq-citation) {
+  margin: 2rem 0 2.5rem;
+  padding: 1.1rem 1.4rem 0.6rem;
+  border: 1.5px solid var(--shapiq-amber);
+  border-radius: var(--shapiq-radius, 12px);
+  background: var(--shapiq-amber-soft);
+  font-size: 0.95em;
+}
+
+article[role="main"] section:is(.graphshapiq-summary, .graphshapiq-citation) > h2 {
+  margin: 0 0 0.6rem;
+  padding: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--shapiq-amber-ink);
+}
+
+article[role="main"] section:is(.graphshapiq-summary, .graphshapiq-citation) > p {
+  margin: 0 0 0.75rem;
+}
+
+article[role="main"] section.graphshapiq-citation {
+  margin-bottom: 1rem;
+}
+
+article[role="main"] section.graphshapiq-citation div[class*="highlight-"] {
+  margin: 0 0 0.75rem;
+}
+
+/* -- the equations of the page ------------------------------------------------------------------------ */
+
+/* The number of an equation keeps its place at the right. On a small screen, a wide equation
+   scrolls in its own box next to it, and not under it (matching the FIxLIP demo page). */
+article[role="main"] div.math:has(> .eqno) {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+article[role="main"] div.math > span.eqno {
+  position: relative;
+  inset: auto;
+  flex: none;
+  transform: none;
+}
+
+article[role="main"] div.math > span.eqno > .headerlink {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  margin: 0 0.15rem 0 0;
+  translate: 0 -50%;
+}
+
+article[role="main"] div.math > mjx-container {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.25rem 0;
+  overflow: auto hidden;
+}
+
+/* -- the links of the page ----------------------------------------------------------------------------- */
+
+/* This stylesheet is loaded only by pages with these figures. Their links are underlined in amber,
+   and on hover the underline grows and the text casts a soft offset shadow in amber, matching the
+   FIxLIP demo page. */
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference,
+.gsq :is(a, .gsq-link) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(1.5px, 0.09em);
+  text-underline-offset: 0.18em;
+  transition:
+    text-decoration-thickness var(--shapiq-duration) var(--shapiq-ease),
+    text-shadow var(--shapiq-duration) var(--shapiq-ease);
+}
+
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference:hover,
+.gsq :is(a, .gsq-link):hover {
+  color: inherit;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(2.5px, 0.16em);
+  text-shadow: 0.06em 0.06em 0.03em var(--shapiq-amber);
+}
+
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference code {
+  color: inherit;
+}
+
+/* -- on paper ------------------------------------------------------------------------------------------ */
+
+@media print {
+  .graphshapiq-explorer-figure {
+    break-inside: avoid;
+  }
+
+  .gsqf-tiles,
+  .gsqf-dots,
+  .gsqf-hint {
+    display: none;
+  }
+
+  .gsqf-shown-tile {
+    display: block;
+  }
+}
+
+/* -- the figures, one section each (--gsqf-guess: about the figure's height, before it is drawn) --- */
+
+/* the placeholder of a figure that is not drawn yet (figures.js, placeholder) */
+.gsqf-placeholder-art {
+  max-width: 15rem;
+  margin: 0 auto;
+}
+
+/* ===== figure: pipeline ===== */
+.graphshapiq-explorer-figure[data-figure="pipeline"] {
+  --gsqf-guess: 32.7rem; /* the stage at 1280 px: 523 px */
+  --gsqf-pl-glow-opacity: 0.16;
+  --gsqf-pl-focus-bg: var(--shapiq-amber-soft, rgba(245, 163, 0, 0.12));
+  --gsqf-pl-focus-ink: var(--shapiq-amber-ink, #8c5800);
+  --gsqf-pl-bar-pos: #e09100;
+  --gsqf-pl-bar-neg: #545d72;
+  --gsqf-pl-bar-axis: color-mix(in srgb, var(--gsqf-muted) 44%, transparent);
+  --gsqf-pl-bar-ref: color-mix(in srgb, var(--gsqf-muted) 22%, transparent);
+  --gsqf-pl-bar-zero: color-mix(in srgb, var(--gsqf-muted) 24%, transparent);
+  --gsqf-pl-mat-zero: color-mix(in srgb, var(--gsqf-muted) 13%, transparent);
+  --gsqf-pl-bracket: color-mix(in srgb, var(--gsqf-ink) 50%, var(--gsqf-muted));
+  --gsqf-pl-conn: color-mix(in srgb, var(--shapiq-amber, #f5a300) 56%, var(--gsqf-muted));
+  --gsqf-pl-up-bg: rgba(255, 13, 87, 0.06);
+  --gsqf-pl-up-border: rgba(255, 13, 87, 0.3);
+  --gsqf-pl-down-bg: rgba(30, 136, 229, 0.06);
+  --gsqf-pl-down-border: rgba(30, 136, 229, 0.3);
+}
+
+body[data-theme="dark"] .graphshapiq-explorer-figure[data-figure="pipeline"] {
+  --gsqf-pl-glow-opacity: 0.24;
+  --gsqf-pl-focus-bg: rgba(245, 163, 0, 0.16);
+  --gsqf-pl-focus-ink: #f5c156;
+  --gsqf-pl-bar-pos: #f5a300;
+  --gsqf-pl-bar-neg: #9aa3ba;
+  --gsqf-pl-bar-axis: rgba(163, 169, 186, 0.44);
+  --gsqf-pl-bar-ref: rgba(163, 169, 186, 0.22);
+  --gsqf-pl-bar-zero: rgba(163, 169, 186, 0.26);
+  --gsqf-pl-mat-zero: rgba(163, 169, 186, 0.15);
+  --gsqf-pl-bracket: rgba(218, 223, 236, 0.58);
+  --gsqf-pl-conn: color-mix(in srgb, #f5a300 62%, #a3a9ba);
+  --gsqf-pl-up-bg: rgba(255, 61, 116, 0.12);
+  --gsqf-pl-up-border: rgba(255, 61, 116, 0.42);
+  --gsqf-pl-down-bg: rgba(75, 163, 240, 0.12);
+  --gsqf-pl-down-border: rgba(75, 163, 240, 0.42);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .graphshapiq-explorer-figure[data-figure="pipeline"] {
+    --gsqf-pl-glow-opacity: 0.24;
+    --gsqf-pl-focus-bg: rgba(245, 163, 0, 0.16);
+    --gsqf-pl-focus-ink: #f5c156;
+    --gsqf-pl-bar-pos: #f5a300;
+    --gsqf-pl-bar-neg: #9aa3ba;
+    --gsqf-pl-bar-axis: rgba(163, 169, 186, 0.44);
+    --gsqf-pl-bar-ref: rgba(163, 169, 186, 0.22);
+    --gsqf-pl-bar-zero: rgba(163, 169, 186, 0.26);
+    --gsqf-pl-mat-zero: rgba(163, 169, 186, 0.15);
+    --gsqf-pl-bracket: rgba(218, 223, 236, 0.58);
+    --gsqf-pl-conn: color-mix(in srgb, #f5a300 62%, #a3a9ba);
+    --gsqf-pl-up-bg: rgba(255, 61, 116, 0.12);
+    --gsqf-pl-up-border: rgba(255, 61, 116, 0.42);
+    --gsqf-pl-down-bg: rgba(75, 163, 240, 0.12);
+    --gsqf-pl-down-border: rgba(75, 163, 240, 0.42);
+  }
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="pipeline"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 73.3rem; /* at 375 px: 1173 px */
+  }
+}
+
+/* Stage 1 header: stage label, active focus pill, and interaction hint */
+.gsqf-pl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.gsqf-pl-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.gsqf-pl-stage {
+  font-size: calc(0.76rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-pl-focus-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.08rem 0.48rem;
+  border-radius: 999px;
+  background: var(--gsqf-pl-focus-bg);
+  font-size: calc(0.71rem * var(--gsqf-type, 1));
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--gsqf-pl-focus-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-pl-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.44rem;
+  height: 0.44rem;
+  border-radius: 50%;
+  background: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-pl-hint {
+  font-size: calc(0.73rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+}
+
+/* Shared crisp inline SVG arrows */
+.gsqf-pl-arrow-shaft {
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.gsqf-pl-arrow-tip {
+  fill: currentColor;
+}
+
+/* Stage 1: Input -> Layer 1 -> Layer 2 -> Layer 3 */
+.gsqf-pl-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0.16rem;
+}
+
+.gsqf-pl-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gsqf-muted);
+  user-select: none;
+}
+
+.gsqf-pl-step-svg {
+  display: block;
+  width: 14px;
+  height: 12px;
+  overflow: visible;
+}
+
+.gsqf-pl-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.24rem;
+  padding: 0.42rem 0.28rem 0.34rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: var(--shapiq-radius-small, 8px);
+  background: var(--gsqf-raised);
+  min-width: 0;
+}
+
+.gsqf-pl-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2rem;
+  padding: 0 0.08rem;
+}
+
+.gsqf-pl-card .gsqf-title {
+  margin: 0;
+  font-size: calc(0.77rem * var(--gsqf-type, 1));
+  text-align: left;
+}
+
+.gsqf-pl-dim {
+  flex: none;
+  padding: 0.02rem 0.28rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 4px;
+  background: var(--gsqf-page);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(0.6rem * var(--gsqf-type, 1));
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-pl-dim-in {
+  border-color: color-mix(in srgb, var(--shapiq-amber, #f5a300) 45%, var(--gsqf-line));
+  color: var(--gsqf-pl-focus-ink);
+}
+
+.gsqf-pl-art {
+  width: 100%;
+}
+
+.gsqf-pl-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.24rem;
+  margin: 0;
+  font-size: calc(0.67rem * var(--gsqf-type, 1));
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-pl-sep {
+  opacity: 0.7;
+}
+
+.gsqf-pl-count {
+  font-weight: 650;
+  color: var(--gsqf-ink);
+}
+
+/* Live embedding barcode with explicit y-axis (0/1, 0/+, +/0/-) & x-axis (1..11 vs 1..32) */
+.gsqf-pl-vec {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  padding: 0.24rem 0.2rem 0.2rem 0.14rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 6px;
+  background: var(--gsqf-page);
+  min-width: 0;
+}
+
+.gsqf-pl-bc {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 0;
+  row-gap: 0.1rem;
+  min-width: 0;
+}
+
+.gsqf-pl-bc-y {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  height: 32px;
+  padding: 0 0.2rem 0 0;
+  border-right: 1px solid var(--gsqf-pl-bar-axis);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(0.5rem * var(--gsqf-type, 1));
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-muted);
+  user-select: none;
+}
+
+.gsqf-pl-bc-y-onehot,
+.gsqf-pl-bc-y-relu {
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+
+.gsqf-pl-bc-y-signed {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.gsqf-pl-bc-plot {
+  min-width: 0;
+  padding-left: 2px;
+}
+
+.gsqf-pl-barcode {
+  display: block;
+  width: 100%;
+  height: 32px;
+}
+
+.gsqf-pl-bar-axis {
+  stroke: var(--gsqf-pl-bar-axis);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-pl-bar-ref {
+  stroke: var(--gsqf-pl-bar-ref);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-pl-bar-zero {
+  fill: var(--gsqf-pl-bar-zero);
+}
+
+.gsqf-pl-bar-pos {
+  fill: var(--gsqf-pl-bar-pos);
+}
+
+.gsqf-pl-bar-neg {
+  fill: var(--gsqf-pl-bar-neg);
+}
+
+.gsqf-pl-bc-corner {
+  display: block;
+}
+
+.gsqf-pl-bc-x {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 2px;
+  min-width: 0;
+  user-select: none;
+}
+
+.gsqf-pl-bc-xrule {
+  position: relative;
+  height: 3px;
+  border-top: 1px solid var(--gsqf-pl-bar-axis);
+}
+
+.gsqf-pl-bc-xrule::before,
+.gsqf-pl-bc-xrule::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  width: 1px;
+  height: 3px;
+  background: var(--gsqf-pl-bar-axis);
+}
+
+.gsqf-pl-bc-xrule::before {
+  left: 0;
+}
+
+.gsqf-pl-bc-xrule::after {
+  right: 0;
+}
+
+.gsqf-pl-bc-xlabels {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.14rem;
+  font-size: calc(0.49rem * var(--gsqf-type, 1));
+  line-height: 1.1;
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gsqf-pl-bc-xend {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-weight: 600;
+}
+
+.gsqf-pl-bc-xunit {
+  font-size: calc(0.48rem * var(--gsqf-type, 1));
+  opacity: 0.88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gsqf-pl-nums {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(0.515rem * var(--gsqf-type, 1));
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+  text-align: center;
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Receptive field glow and interactive atom states */
+.gsqf-pl-glow {
+  fill: var(--shapiq-amber, #f5a300);
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-linecap: round;
+  opacity: var(--gsqf-pl-glow-opacity);
+}
+
+.gsqf-molecule .gsqf-pl-in .gsqf-disc {
+  fill: color-mix(in srgb, var(--shapiq-amber, #f5a300) 18%, var(--gsqf-page));
+  stroke: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-molecule .gsqf-pl-source .gsqf-disc {
+  fill: var(--shapiq-amber, #f5a300);
+  stroke: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-molecule .gsqf-pl-source .gsqf-letter {
+  fill: #1b1e27;
+}
+
+.gsqf-pl-interactive .gsqf-pl-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: pointer;
+}
+
+.gsqf-pl-interactive .gsqf-pl-hit:focus {
+  outline: none;
+}
+
+.gsqf-pl-interactive .gsqf-pl-hit:focus-visible {
+  outline: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-pl-interactive .gsqf-pl-hover .gsqf-disc {
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.2px;
+}
+
+.gsqf-pl-interactive .gsqf-pl-hover.gsqf-faded {
+  opacity: 0.72;
+}
+
+/* Physical connector from Layer 3 to Stage 2 */
+.gsqf-pl-bridge {
+  user-select: none;
+}
+
+.gsqf-pl-bridge-wide {
+  position: relative;
+  height: 38px;
+}
+
+.gsqf-pl-bridge-svg {
+  display: block;
+  width: 100%;
+  height: 38px;
+  overflow: visible;
+}
+
+.gsqf-pl-bridge-path {
+  fill: none;
+  stroke: var(--gsqf-pl-conn);
+  stroke-width: 1.6px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.gsqf-pl-bridge-tip {
+  fill: var(--gsqf-pl-conn);
+}
+
+.gsqf-pl-bridge-label {
+  position: absolute;
+  top: 17px;
+  transform: translate(-50%, -50%);
+  padding: 0.06rem 0.5rem;
+  border-radius: 999px;
+  background: var(--gsqf-page);
+  font-size: calc(0.68rem * var(--gsqf-type, 1));
+  font-weight: 550;
+  line-height: 1.25;
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-pl-bridge-narrow {
+  display: none;
+}
+
+/* Stage 2: Tensor shape progression (n x 32 matrix -> 32 vector -> 1 scalar) */
+.gsqf-pl-readout {
+  padding: 0.68rem 0.65rem 0.62rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: var(--shapiq-radius-small, 8px);
+  background: var(--gsqf-raised);
+}
+
+.gsqf-pl-flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.56fr) minmax(4.3rem, 0.72fr) minmax(0, 1.36fr) minmax(4.2rem, 0.68fr) minmax(0, 1.02fr);
+  align-items: stretch;
+  gap: 0.22rem;
+}
+
+.gsqf-pl-vec-box {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.34rem;
+  padding: 0.42rem 0.44rem 0.38rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: var(--shapiq-radius-small, 8px);
+  background: var(--gsqf-page);
+  min-width: 0;
+}
+
+.gsqf-pl-box-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.16rem;
+}
+
+.gsqf-pl-box-title {
+  font-size: calc(0.7rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--gsqf-ink);
+  white-space: nowrap;
+}
+
+.gsqf-pl-shape {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22rem;
+  padding: 0.04rem 0.34rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 4px;
+  background: var(--gsqf-raised);
+  font-size: calc(0.56rem * var(--gsqf-type, 1));
+  font-weight: 550;
+  line-height: 1.3;
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-pl-shape-dims {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-ink);
+}
+
+/* Real interactive n x 32 embedding matrix with square brackets and focused-row marker */
+.gsqf-pl-mat {
+  display: grid;
+  grid-template-columns: auto 1.95rem minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 0.16rem;
+  row-gap: 0.12rem;
+  min-width: 0;
+}
+
+.gsqf-pl-mat-ylabel {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: calc(0.52rem * var(--gsqf-type, 1));
+  font-weight: 550;
+  line-height: 1;
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.gsqf-pl-mat-rail {
+  position: relative;
+  height: 64px;
+  align-self: center;
+  overflow: visible;
+  user-select: none;
+}
+
+.gsqf-pl-mat-tag {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0.04rem 0.16rem 0.04rem 0.22rem;
+  border-radius: 3px;
+  background: var(--gsqf-pl-focus-bg);
+  color: var(--gsqf-pl-focus-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: calc(0.53rem * var(--gsqf-type, 1));
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: top 120ms var(--gsqf-ease);
+}
+
+.gsqf-pl-mat-tag-tip {
+  display: block;
+  flex: none;
+  width: 5px;
+  height: 6px;
+  fill: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-pl-mat-frame {
+  position: relative;
+  padding: 3px 5px;
+  min-width: 0;
+}
+
+.gsqf-pl-mat-frame::before,
+.gsqf-pl-mat-frame::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border: 1.5px solid var(--gsqf-pl-bracket);
+  pointer-events: none;
+}
+
+.gsqf-pl-mat-frame::before {
+  left: 0;
+  border-right: 0;
+  border-radius: 1.5px 0 0 1.5px;
+}
+
+.gsqf-pl-mat-frame::after {
+  right: 0;
+  border-left: 0;
+  border-radius: 0 1.5px 1.5px 0;
+}
+
+.gsqf-pl-mat-svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+  overflow: visible;
+}
+
+.gsqf-pl-mat-row {
+  opacity: 0.72;
+  transition: opacity 100ms var(--gsqf-ease);
+}
+
+.gsqf-pl-mat-row-active,
+.gsqf-pl-mat-row-hover {
+  opacity: 1;
+}
+
+.gsqf-pl-mat-zero {
+  fill: var(--gsqf-pl-mat-zero);
+}
+
+.gsqf-pl-mat-focus-rect {
+  fill: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 1.8px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.gsqf-pl-mat-hover-rect {
+  fill: none;
+  stroke: color-mix(in srgb, var(--shapiq-amber, #f5a300) 65%, var(--gsqf-ink));
+  stroke-width: 1.2px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.gsqf-pl-mat-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: pointer;
+}
+
+.gsqf-pl-mat-hit:focus {
+  outline: none;
+}
+
+.gsqf-pl-mat-hit:focus-visible {
+  outline: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 1.8px;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-pl-mat-sp {
+  display: block;
+}
+
+.gsqf-pl-mat-x {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 5px;
+  min-width: 0;
+  user-select: none;
+}
+
+.gsqf-pl-mat-xlabel {
+  font-size: calc(0.51rem * var(--gsqf-type, 1));
+  font-weight: 550;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Pooled graph embedding barcode box */
+.gsqf-pl-pool-bar {
+  padding: 0.24rem 0.22rem 0.18rem 0.16rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 5px;
+  background: var(--gsqf-raised);
+}
+
+.gsqf-pl-pool-nums {
+  font-size: calc(0.55rem * var(--gsqf-type, 1));
+}
+
+/* Operator steps: single crisp inline SVG arrow with title above and formula/subtitle below */
+.gsqf-pl-op-step {
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  align-items: center;
+  justify-items: center;
+  row-gap: 0.2rem;
+  min-width: 0;
+  color: var(--gsqf-pl-conn);
+}
+
+.gsqf-pl-op-label {
+  grid-row: 1;
+  align-self: end;
+  font-size: calc(0.63rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-pl-op-svg {
+  display: block;
+  overflow: visible;
+}
+
+.gsqf-pl-op-svg-h {
+  grid-row: 2;
+  width: 100%;
+  max-width: 58px;
+  height: 12px;
+}
+
+.gsqf-pl-op-svg-v {
+  display: none;
+}
+
+.gsqf-pl-op-sub {
+  grid-row: 3;
+  align-self: start;
+  font-size: calc(0.54rem * var(--gsqf-type, 1));
+  line-height: 1.2;
+  text-align: center;
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-pl-op-sub em {
+  font-style: italic;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.08em;
+}
+
+/* Prediction scalar box */
+.gsqf-pl-pred.gsqf-up {
+  border-color: var(--gsqf-pl-up-border);
+  background: var(--gsqf-pl-up-bg);
+}
+
+.gsqf-pl-pred.gsqf-down {
+  border-color: var(--gsqf-pl-down-border);
+  background: var(--gsqf-pl-down-bg);
+}
+
+.gsqf-pl-pred .gsqf-pl-shape {
+  background: var(--gsqf-page);
+}
+
+.gsqf-pl-pred-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 0.08rem;
+  text-align: center;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-pl-pred-label {
+  font-size: calc(0.61rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+}
+
+.gsqf-pl-pred-score {
+  font-size: 1.14rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
+.gsqf-pl-pred.gsqf-up .gsqf-pl-pred-score {
+  color: var(--gsqf-red-text);
+}
+
+.gsqf-pl-pred.gsqf-down .gsqf-pl-pred-score {
+  color: var(--gsqf-blue-text);
+}
+
+.gsqf-pl-pred-prob {
+  font-size: calc(0.63rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-pl-note {
+  margin: 0.58rem 0 0;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  line-height: 1.42;
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+@container (max-width: 34rem) {
+  .gsqf-pl-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.22rem;
+  }
+
+  .gsqf-pl-steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .gsqf-pl-arrow {
+    display: none;
+  }
+
+  .gsqf-pl-nums {
+    font-size: calc(0.56rem * var(--gsqf-type, 1));
+    letter-spacing: -0.02em;
+  }
+
+  .gsqf-pl-bridge-wide {
+    display: none;
+  }
+
+  .gsqf-pl-bridge-narrow {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.38rem;
+    height: 2.1rem;
+    font-size: calc(0.71rem * var(--gsqf-type, 1));
+    color: var(--gsqf-muted);
+  }
+
+  .gsqf-pl-bridge-down {
+    display: block;
+    flex: none;
+    width: 12px;
+    height: 18px;
+    color: var(--gsqf-pl-conn);
+  }
+
+  .gsqf-pl-flow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .gsqf-pl-box-head {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .gsqf-pl-mat {
+    grid-template-columns: auto 2.3rem minmax(0, 1fr);
+  }
+
+  .gsqf-pl-mat-rail,
+  .gsqf-pl-mat-svg {
+    height: 72px;
+  }
+
+  .gsqf-pl-op-step {
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-template-rows: auto auto;
+    align-items: center;
+    justify-content: center;
+    justify-items: start;
+    column-gap: 0.45rem;
+    row-gap: 0.04rem;
+    padding: 0.22rem 0;
+  }
+
+  .gsqf-pl-op-svg-h {
+    display: none;
+  }
+
+  .gsqf-pl-op-svg-v {
+    display: block;
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: 12px;
+    height: 22px;
+  }
+
+  .gsqf-pl-op-label {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+    text-align: left;
+  }
+
+  .gsqf-pl-op-sub {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+    text-align: left;
+  }
+
+  .gsqf-pl-pred-body {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 0.15rem 0.5rem;
+    padding: 0.2rem 0;
+  }
+
+  .gsqf-pl-pred-score {
+    order: 1;
+  }
+
+  .gsqf-pl-pred-label {
+    order: 2;
+  }
+
+  .gsqf-pl-pred-prob {
+    order: 3;
+  }
+
+  .gsqf-pl-note {
+    text-align: left;
+  }
+}
+/* ===== end: pipeline ===== */
+
+/* ===== figure: nitro ===== */
+.graphshapiq-explorer-figure[data-figure="nitro"] {
+  --gsqf-guess: 23rem; /* the stage at 1280 px: 368 px */
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="nitro"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 37.75rem; /* at 375 px: 604 px */
+  }
+}
+
+/* the molecule with the pair at the left, the bars at the right (stacked on a narrow figure) */
+.gsqf-nt {
+  display: grid;
+  grid-template-columns: minmax(0, 10.5rem) minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem 1.6rem;
+}
+
+.gsqf-nt-name {
+  fill: var(--shapiq-amber-ink, #8a5a00);
+  font-family: var(--font-stack--serif, Georgia, serif);
+  font-style: italic;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+.gsqf-nt .gsqf-title em {
+  font-family: var(--font-stack--serif, Georgia, serif);
+}
+
+/* the bars, as the FIxLIP page's: label, track, value */
+.gsqf-nt-bars {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  font-size: calc(0.8rem * var(--gsqf-type, 1));
+}
+
+.gsqf-nt-group {
+  grid-column: 1 / -1;
+  margin: 0.55rem 0 0.05rem;
+  font-size: calc(0.82rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-nt-group:first-child {
+  margin-top: 0;
+}
+
+.gsqf-nt-label {
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-nt-label em {
+  font-family: var(--font-stack--serif, Georgia, serif);
+  font-size: 1.08em;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-nt-track {
+  position: relative;
+  height: 0.85rem;
+}
+
+.gsqf-nt-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+}
+
+.gsqf-nt-gray {
+  background: var(--gsqf-gray);
+}
+
+.gsqf-nt-ink {
+  background: var(--gsqf-ink);
+}
+
+.gsqf-nt-up {
+  background: var(--gsqf-red);
+}
+
+.gsqf-nt-down {
+  background: var(--gsqf-blue);
+}
+
+.gsqf-nt-amber {
+  background: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-nt-origin {
+  position: absolute;
+  top: -0.25rem;
+  bottom: -0.25rem;
+  width: 1px;
+  background: var(--gsqf-muted);
+}
+
+.gsqf-nt-number {
+  min-width: 3.1em;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--gsqf-ink);
+}
+
+/* the axis under the bars: its ticks, and what it measures */
+.gsqf-nt-axis {
+  position: relative;
+  height: 1.1rem;
+  margin-top: 0.15rem;
+  border-top: 1px solid var(--gsqf-muted);
+  font-size: calc(0.72rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.gsqf-nt-axis span {
+  position: absolute;
+  top: 0.15rem;
+  transform: translateX(-50%);
+  line-height: 1;
+}
+
+.gsqf-nt-unit {
+  margin-top: -0.3rem;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+@container (max-width: 34rem) {
+  .gsqf-nt {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gsqf-nt-art {
+    width: min(100%, 8.5rem);
+    margin: 0 auto;
+  }
+}
+/* ===== end: nitro ===== */
+
+/* ===== figure: maskings ===== */
+.graphshapiq-explorer-figure[data-figure="maskings"] {
+  --gsqf-guess: 16.5rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="maskings"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 34rem;
+  }
+}
+
+.graphshapiq-explorer-figure[data-figure="maskings"] .gsqf-title {
+  white-space: nowrap;
+}
+
+/* the two readings of a masking in two columns, labels right and values left of one middle */
+.gsqf-ms-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.1rem 0.4rem;
+}
+
+.gsqf-ms-readings .gsqf-reading {
+  display: contents;
+}
+
+.gsqf-ms-readings .gsqf-reading span {
+  text-align: right;
+}
+
+.gsqf-ms-readings .gsqf-reading strong {
+  text-align: left;
+}
+
+.gsqf-ms-interactive .gsqf-ms-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: pointer;
+}
+
+.gsqf-ms-interactive .gsqf-ms-hit:focus-visible {
+  outline: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.gsqf-ms-interactive .gsqf-ms-hover .gsqf-disc {
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.2px;
+}
+
+.gsqf-ms-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+}
+
+.gsqf-ms-hint {
+  font-size: calc(0.7rem * var(--gsqf-type, 1));
+  line-height: 1.25;
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-ms-reset {
+  padding: 0.14rem 0.6rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 999px;
+  background: var(--gsqf-raised);
+  font: inherit;
+  font-size: calc(0.7rem * var(--gsqf-type, 1));
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--gsqf-ink);
+  cursor: pointer;
+  transition:
+    opacity var(--gsqf-duration) var(--gsqf-ease),
+    border-color var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-ms-reset:hover:not(:disabled) {
+  border-color: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-ms-reset:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.gsqf-ms-reset:focus-visible {
+  outline: 2px solid var(--shapiq-amber, #f5a300);
+  outline-offset: 2px;
+}
+/* ===== end: maskings ===== */
+
+/* ===== figure: order ===== */
+.graphshapiq-explorer-figure[data-figure="order"] {
+  --gsqf-guess: 17.2rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="order"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 29rem;
+  }
+}
+
+/* the SI-Graph at the left, the table of the five orders at the right (stacked on a phone) */
+.gsqf-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 1rem 1.4rem;
+  align-items: center;
+}
+
+.gsqf-order-left {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+/* the title, the drawing and the cap note: the one shown and the one that fades out lie in one cell */
+.gsqf-order-title,
+.gsqf-order-art,
+.gsqf-order-cap {
+  display: grid;
+}
+
+.gsqf-order-title > *,
+.gsqf-order-art > *,
+.gsqf-order-cap > * {
+  grid-area: 1 / 1;
+}
+
+.gsqf-order-note {
+  margin: 0;
+  font-size: calc(0.73rem * var(--gsqf-type, 1));
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-order-art {
+  width: 100%;
+  max-width: 17rem;
+  margin: 0 auto;
+}
+
+/* the table: a column of labels, a column per order; the slider over the columns, its thumb over
+   the middle of each (the track runs from the middle of the first to the middle of the last) */
+.gsqf-order-table {
+  display: grid;
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+  align-items: baseline;
+  font-size: calc(0.8rem * var(--gsqf-type, 1));
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-order-label {
+  padding: 0.22rem 0.7rem 0.22rem 0;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-order-cell {
+  padding: 0.22rem 0.1rem;
+  text-align: center;
+  white-space: nowrap;
+  transition:
+    background var(--gsqf-duration) var(--gsqf-ease),
+    color var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-order-k {
+  font-weight: 650;
+  color: var(--gsqf-muted);
+  cursor: pointer;
+}
+
+.gsqf-order-name {
+  color: var(--gsqf-muted);
+}
+
+/* the order shown: its column in soft amber */
+.gsqf-order-cell.gsqf-order-on {
+  background: var(--shapiq-amber-soft);
+}
+
+.gsqf-order-k.gsqf-order-on {
+  border-radius: 6px 6px 0 0;
+  color: var(--shapiq-amber-ink);
+}
+
+.gsqf-order-name.gsqf-order-on {
+  color: var(--gsqf-ink);
+}
+
+.gsqf-order-table > .gsqf-order-cell:nth-last-child(-n + 5) {
+  border-radius: 0 0 6px 6px;
+}
+
+.gsqf-order-slider {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+
+.gsqf-order-slider input {
+  margin-inline: calc(10% - 8px);
+}
+
+.gsqf-order-slider span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.gsqf-order-slider output {
+  display: none;
+}
+
+/* efficiency: what all orders sum to */
+.gsqf-order-check {
+  margin: 0.6rem 0 0;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  text-align: center;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-order-check strong {
+  font-size: calc(0.85rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-order-check .gsqf-up {
+  color: var(--gsqf-red-text);
+}
+
+.gsqf-order-check .gsqf-down {
+  color: var(--gsqf-blue-text);
+}
+
+@container (max-width: 34rem) {
+  .gsqf-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gsqf-order-art {
+    max-width: 15rem;
+  }
+
+  .gsqf-order-table {
+    font-size: calc(0.7rem * var(--gsqf-type, 1));
+  }
+
+  .gsqf-order-label {
+    padding-right: 0.35rem;
+    font-size: calc(0.66rem * var(--gsqf-type, 1));
+  }
+}
+/* ===== end: order ===== */
+
+/* ===== figure: arrangement ===== */
+.graphshapiq-explorer-figure[data-figure="arrangement"] {
+  --gsqf-guess: 16.1rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="arrangement"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 13.9rem;
+  }
+}
+
+/* the three molecules side by side, also on a phone (they are small, and compare at a glance) */
+.gsqf-arr {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 1.2rem;
+}
+
+.gsqf-arr-panel {
+  gap: 0.35rem;
+}
+
+.gsqf-arr-iupac {
+  display: block;
+  font-size: calc(0.72rem * var(--gsqf-type, 1));
+  font-weight: 400;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-arr-readings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+@container (max-width: 34rem) {
+  .gsqf-arr {
+    gap: 0 0.5rem;
+  }
+
+  .gsqf-arr-iupac {
+    font-size: calc(0.66rem * var(--gsqf-type, 1));
+  }
+
+  .gsqf-arr .gsqf-reading {
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+  }
+}
+/* ===== end: arrangement ===== */
+
+/* ===== figure: stories ===== */
+.graphshapiq-explorer-figure[data-figure="stories"] {
+  --gsqf-guess: 22.5rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="stories"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 54rem;
+  }
+}
+
+.gsqf-st-bar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.9rem;
+}
+
+.gsqf-st-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem 1rem;
+  align-items: stretch;
+}
+
+.gsqf-st-panel {
+  gap: 0.35rem;
+  padding: 0.65rem 0.55rem 0.7rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 10px;
+  background: var(--gsqf-raised);
+}
+
+.gsqf-st-sub {
+  display: block;
+  font-size: calc(0.73rem * var(--gsqf-type, 1));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-st-art {
+  width: 100%;
+  max-width: 12.5rem;
+  margin: auto;
+}
+
+.gsqf-st-readings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  margin-top: auto;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--gsqf-line);
+}
+
+.gsqf-st-readings .gsqf-reading {
+  justify-content: space-between;
+  gap: 0.3rem;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+}
+
+.gsqf-st-readings .gsqf-reading strong {
+  font-size: calc(0.84rem * var(--gsqf-type, 1));
+}
+
+.gsqf-st-shift {
+  font-size: calc(0.74rem * var(--gsqf-type, 1));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-st-from {
+  color: var(--gsqf-muted);
+}
+
+.gsqf-st-none {
+  color: var(--gsqf-muted);
+  font-weight: 500;
+}
+
+.gsqf-st-pair {
+  padding-top: 0.15rem;
+  border-top: 1px dashed var(--gsqf-line);
+}
+
+.gsqf-swatch.gsqf-st-ring {
+  width: 0.65rem;
+  height: 0.65rem;
+  box-sizing: border-box;
+  border: 2px solid var(--shapiq-amber, #f5a300);
+  border-radius: 50%;
+  background: none;
+  vertical-align: -0.05rem;
+}
+
+@container (max-width: 34rem) {
+  .gsqf-st-grid {
+    grid-template-columns: minmax(0, 19rem);
+    justify-content: center;
+    gap: 0.9rem;
+  }
+
+  .gsqf-st-panel {
+    padding: 0.75rem 0.9rem;
+  }
+}
+/* ===== end: stories ===== */
+
+/* ===== figure: mechanism ===== */
+.graphshapiq-explorer-figure[data-figure="mechanism"] {
+  --gsqf-guess: 16rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="mechanism"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 42rem;
+  }
+}
+
+.gsqf-mech-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.85rem;
+  align-items: stretch;
+}
+
+.gsqf-mech-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.75rem 0.65rem 0.8rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 10px;
+  background: var(--gsqf-raised);
+}
+
+.gsqf-mech-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: calc(0.8rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  line-height: 1.25;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-mech-step {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--shapiq-amber-soft, rgba(245, 163, 0, 0.16));
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--shapiq-amber-ink, #8c5800);
+}
+
+.gsqf-mech-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.gsqf-mech-field {
+  fill: var(--shapiq-amber, #f5a300);
+  fill-opacity: 0.16;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-opacity: 0.55;
+  stroke-width: 1.2;
+  transition: x var(--gsqf-duration) var(--gsqf-ease), width var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-mech-field-alt {
+  fill: var(--gsqf-blue, #1e88e5);
+  fill-opacity: 0.12;
+  stroke: var(--gsqf-blue, #1e88e5);
+  stroke-opacity: 0.45;
+  stroke-width: 1.2;
+}
+
+.gsqf-mech-bond {
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-mech-node {
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-mech-disc {
+  fill: var(--gsqf-page);
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.6;
+  transition: fill var(--gsqf-duration) var(--gsqf-ease), stroke var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-mech-num {
+  fill: var(--gsqf-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
+.gsqf-mech-node.gsqf-mech-src .gsqf-mech-disc {
+  fill: var(--shapiq-amber, #f5a300);
+  stroke: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-mech-node.gsqf-mech-src .gsqf-mech-num {
+  fill: #1b1e27;
+}
+
+.gsqf-mech-node.gsqf-mech-in .gsqf-mech-disc {
+  fill: color-mix(in srgb, var(--shapiq-amber, #f5a300) 20%, var(--gsqf-page));
+  stroke: var(--shapiq-amber, #f5a300);
+}
+
+.gsqf-mech-node.gsqf-mech-hi .gsqf-mech-disc {
+  fill: color-mix(in srgb, var(--shapiq-amber, #f5a300) 24%, var(--gsqf-page));
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.2;
+}
+
+.gsqf-mech-node.gsqf-mech-far .gsqf-mech-disc {
+  stroke: var(--gsqf-muted);
+  stroke-dasharray: 2.5 2;
+}
+
+.gsqf-mech-node.gsqf-mech-break .gsqf-mech-disc {
+  fill: color-mix(in srgb, var(--gsqf-red, #ff0d57) 14%, var(--gsqf-page));
+  stroke: var(--gsqf-red, #ff0d57);
+  stroke-width: 2.2;
+}
+
+.gsqf-mech-dim {
+  opacity: 0.28;
+}
+
+.gsqf-mech-arc-ok {
+  fill: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.gsqf-mech-arc-zero {
+  fill: none;
+  stroke: var(--gsqf-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+}
+
+.gsqf-mech-arc-break {
+  fill: none;
+  stroke: var(--gsqf-red, #ff0d57);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.gsqf-mech-wire {
+  fill: none;
+  stroke: var(--gsqf-muted);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.gsqf-mech-mlp {
+  fill: var(--gsqf-page);
+  stroke: var(--gsqf-red, #ff0d57);
+  stroke-width: 1.6;
+}
+
+.gsqf-mech-mlp-txt {
+  fill: var(--gsqf-red-text, #d6003f);
+  font-size: 10.5px;
+  font-weight: 700;
+  dominant-baseline: central;
+}
+
+.gsqf-mech-tag {
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.gsqf-mech-amber-text {
+  fill: var(--shapiq-amber-ink, #8c5800);
+}
+
+.gsqf-mech-muted-text {
+  fill: var(--gsqf-muted);
+}
+
+.gsqf-mech-red-text {
+  fill: var(--gsqf-red-text, #d6003f);
+}
+
+.gsqf-mech-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: pointer;
+}
+
+.gsqf-mech-hit:focus-visible {
+  outline: none;
+  stroke: var(--gsqf-ink);
+  stroke-width: 1.8;
+}
+
+.gsqf-mech-desc {
+  margin: 0;
+  font-size: calc(0.75rem * var(--gsqf-type, 1));
+  line-height: 1.42;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-mech-desc strong {
+  color: var(--gsqf-ink);
+}
+
+.gsqf-mech-hint {
+  margin: auto 0 0;
+  font-size: calc(0.69rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+  opacity: 0.85;
+}
+
+@container (max-width: 34rem) {
+  .gsqf-mech-cards {
+    grid-template-columns: minmax(0, 23rem);
+    justify-content: center;
+  }
+
+  .gsqf-mech-card {
+    padding: 0.8rem 0.9rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gsqf-mech-field,
+  .gsqf-mech-bond,
+  .gsqf-mech-node,
+  .gsqf-mech-disc {
+    transition: none;
+  }
+}
+/* ===== end: mechanism ===== */
+
+/* ===== figure: sparsity ===== */
+.graphshapiq-explorer-figure[data-figure="sparsity"] {
+  --gsqf-guess: 20.5rem; /* the stage at 1280 px */
+}
+
+.gsqf-sp-readings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-top: 0.6rem;
+}
+
+.gsqf-sp-readings .gsqf-reading {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  text-align: center;
+}
+
+.gsqf-chart path.gsqf-sp-bins {
+  stroke: none;
+}
+
+.gsqf-chart path.gsqf-sp-bins.gsqf-amber {
+  fill: var(--shapiq-amber);
+}
+
+.gsqf-chart path.gsqf-sp-bins.gsqf-gray {
+  fill: var(--gsqf-gray);
+}
+
+.gsqf-chart .gsqf-sp-all {
+  font-size: calc(12.5px * var(--gsqf-type, 1));
+  fill: var(--gsqf-ink);
+}
+
+.gsqf-chart .gsqf-sp-note {
+  font-size: calc(10.5px * var(--gsqf-type, 1));
+}
+@container (max-width: 34rem) {
+  /* under each other, a label and its value on one line */
+  .gsqf-sp-readings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .gsqf-sp-readings .gsqf-reading {
+    flex-direction: row;
+    gap: 0.4rem;
+  }
+}
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="sparsity"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 22.6rem; /* the stage at 375 px */
+  }
+}
+/* the swatches of the legend are backgrounds, which print leaves out by default */
+.graphshapiq-explorer-figure[data-figure="sparsity"] .gsqf-swatch {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ===== end: sparsity ===== */
+
+/* ===== figure: complexity ===== */
+.graphshapiq-explorer-figure[data-figure="complexity"] {
+  --gsqf-guess: 22.75rem; /* the stage at 1280 px */
+}
+
+.gsqf-cx-readings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-top: 0.6rem;
+}
+
+.gsqf-cx-readings .gsqf-reading {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  text-align: center;
+}
+
+.gsqf-chart .gsqf-cx-dot {
+  stroke: var(--gsqf-page);
+  stroke-width: 1.5;
+}
+
+.gsqf-chart .gsqf-cx-filled,
+.gsqf-swatch.gsqf-cx-filled {
+  fill: var(--gsqf-muted);
+  background: var(--gsqf-muted);
+}
+
+.gsqf-chart .gsqf-cx-ring {
+  fill: var(--gsqf-page);
+  stroke: var(--gsqf-muted);
+  stroke-width: 1.5;
+}
+
+.gsqf-swatch.gsqf-cx-ring {
+  box-sizing: border-box;
+  border: 1.5px solid var(--gsqf-muted);
+  background: none;
+}
+
+.gsqf-chart .gsqf-cx-shown {
+  fill: var(--shapiq-amber);
+  stroke-width: 2;
+}
+
+.gsqf-cx-gap {
+  stroke: var(--shapiq-amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 3;
+  stroke-linecap: round;
+}
+@container (max-width: 34rem) {
+  /* under each other, a label and its value on one line */
+  .gsqf-cx-readings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .gsqf-cx-readings .gsqf-reading {
+    flex-direction: row;
+    gap: 0.4rem;
+  }
+}
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="complexity"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 26.5rem; /* the stage at 375 px */
+  }
+}
+/* the swatches of the legend are backgrounds, which print leaves out by default */
+.graphshapiq-explorer-figure[data-figure="complexity"] .gsqf-swatch {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ===== end: complexity ===== */
+
+/* ===== figure: approximation ===== */
+/* GraphSHAP-IQ warm (amber), the other methods cool, as in paper-approximation; checked for
+   red-green color vision deficiency (OKLab ΔE of every pair ≥ 8 under protan and deutan in light,
+   ≥ 10 in dark) and for normal vision (≥ 15) */
+.graphshapiq-explorer-figure[data-figure="approximation"] {
+  --gsqf-guess: 22.4rem; /* the stage at 1280 px */
+  --gsqf-ap-1: #094bae; /* KernelSHAP-IQ */
+  --gsqf-ap-3: #49c7c0; /* SVARM-IQ */
+  --gsqf-ap-4: #7a9a2e; /* SHAP-IQ */
+  --gsqf-ap-5: #00704a; /* Permutation Sampling */
+}
+
+body[data-theme="dark"] .graphshapiq-explorer-figure[data-figure="approximation"] {
+  --gsqf-ap-1: #508ff9;
+  --gsqf-ap-3: #7cc7ff;
+  --gsqf-ap-4: #58d68d;
+  --gsqf-ap-5: #0f8f7f;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .graphshapiq-explorer-figure[data-figure="approximation"] {
+    --gsqf-ap-1: #508ff9;
+    --gsqf-ap-3: #7cc7ff;
+    --gsqf-ap-4: #58d68d;
+    --gsqf-ap-5: #0f8f7f;
+  }
+}
+
+.gsqf-ap-m0 { --gsqf-ap: var(--shapiq-amber); }
+.gsqf-ap-m1 { --gsqf-ap: var(--gsqf-ap-1); }
+.gsqf-ap-m3 { --gsqf-ap: var(--gsqf-ap-3); }
+.gsqf-ap-m4 { --gsqf-ap: var(--gsqf-ap-4); }
+.gsqf-ap-m5 { --gsqf-ap: var(--gsqf-ap-5); }
+
+.gsqf-chart .gsqf-ap-line {
+  stroke: var(--gsqf-ap);
+}
+
+.gsqf-chart .gsqf-ap-line.gsqf-ap-m0 {
+  stroke-width: 2.5;
+}
+
+.gsqf-chart .gsqf-ap-band {
+  fill: var(--gsqf-ap);
+  fill-opacity: 0.14;
+}
+
+.gsqf-chart .gsqf-ap-point {
+  fill: var(--gsqf-ap);
+  stroke: var(--gsqf-page);
+  stroke-width: 1.5;
+}
+
+.gsqf-swatch.gsqf-ap-swatch {
+  background: var(--gsqf-ap);
+}
+
+.gsqf-ap-holder {
+  position: relative;
+}
+
+.gsqf-ap-readings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin-top: 0.6rem;
+}
+
+.gsqf-ap-readings .gsqf-reading {
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1rem;
+  text-align: center;
+}
+
+.gsqf-ap-tip {
+  position: absolute;
+  top: 4px;
+  z-index: 2;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--gsqf-line);
+  border-radius: 6px;
+  background: var(--gsqf-page);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+  font-size: calc(0.74rem * var(--gsqf-type, 1));
+  color: var(--gsqf-muted);
+  pointer-events: none;
+}
+
+.gsqf-ap-tip table {
+  border-collapse: collapse;
+}
+
+.gsqf-ap-tip :is(th, td) {
+  padding: 0.05rem 0.3rem;
+  border: 0;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.gsqf-ap-tip td {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-ap-tip thead th {
+  font-weight: 650;
+  color: var(--gsqf-ink);
+}
+@container (max-width: 34rem) {
+  /* under each other, a label and its value on one line */
+  .gsqf-ap-readings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .gsqf-ap-readings .gsqf-reading {
+    flex-direction: row;
+    gap: 0.4rem;
+  }
+}
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="approximation"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 27.9rem; /* the stage at 375 px */
+  }
+}
+/* the swatches of the legend are backgrounds, which print leaves out by default */
+.graphshapiq-explorer-figure[data-figure="approximation"] .gsqf-swatch {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ===== end: approximation ===== */
+
+/* ===== figure: paper-approximation ===== */
+/* the colors of approximation, and Inc. KernelSHAP-IQ (checked as there) */
+.graphshapiq-explorer-figure[data-figure="paper-approximation"] {
+  --gsqf-guess: 21.3rem; /* the stage at 1280 px */
+  --gsqf-pa-1: #094bae; /* KernelSHAP-IQ */
+  --gsqf-pa-2: #5880c2; /* Inc. KernelSHAP-IQ */
+  --gsqf-pa-3: #49c7c0; /* SVARM-IQ */
+  --gsqf-pa-4: #7a9a2e; /* SHAP-IQ */
+  --gsqf-pa-5: #00704a; /* Permutation Sampling */
+}
+
+body[data-theme="dark"] .graphshapiq-explorer-figure[data-figure="paper-approximation"] {
+  --gsqf-pa-1: #508ff9;
+  --gsqf-pa-2: #3a5f9e;
+  --gsqf-pa-3: #7cc7ff;
+  --gsqf-pa-4: #58d68d;
+  --gsqf-pa-5: #0f8f7f;
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .graphshapiq-explorer-figure[data-figure="paper-approximation"] {
+    --gsqf-pa-1: #508ff9;
+    --gsqf-pa-2: #3a5f9e;
+    --gsqf-pa-3: #7cc7ff;
+    --gsqf-pa-4: #58d68d;
+    --gsqf-pa-5: #0f8f7f;
+  }
+}
+
+.gsqf-pa-m0 { --gsqf-pa: var(--shapiq-amber); }
+.gsqf-pa-m1 { --gsqf-pa: var(--gsqf-pa-1); }
+.gsqf-pa-m2 { --gsqf-pa: var(--gsqf-pa-2); }
+.gsqf-pa-m3 { --gsqf-pa: var(--gsqf-pa-3); }
+.gsqf-pa-m4 { --gsqf-pa: var(--gsqf-pa-4); }
+.gsqf-pa-m5 { --gsqf-pa: var(--gsqf-pa-5); }
+
+.gsqf-pa-series {
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-pa-series.gsqf-pa-dimmed {
+  opacity: 0.12;
+}
+
+.gsqf-chart .gsqf-pa-line {
+  stroke: var(--gsqf-pa);
+  stroke-width: 1.6;
+}
+
+.gsqf-chart .gsqf-pa-m0 .gsqf-pa-line {
+  stroke-width: 2.5;
+}
+
+.gsqf-chart .gsqf-pa-line.gsqf-pa-dashed {
+  stroke-dasharray: 5 3;
+  stroke-linecap: butt;
+}
+
+.gsqf-chart .gsqf-pa-band {
+  fill: var(--gsqf-pa);
+  fill-opacity: 0.07;
+}
+
+.gsqf-chart .gsqf-pa-m0 .gsqf-pa-band {
+  fill-opacity: 0.2;
+}
+
+.gsqf-chart .gsqf-pa-point {
+  fill: var(--gsqf-pa);
+}
+
+.gsqf-pa-methods {
+  margin-top: 0;
+}
+
+.gsqf-pa-key {
+  border-radius: 3px;
+  cursor: pointer;
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-pa-key:focus-visible {
+  outline: 2px solid var(--shapiq-amber);
+  outline-offset: 2px;
+}
+
+.gsqf-pa-key.gsqf-pa-off {
+  opacity: 0.45;
+}
+
+.gsqf-pa-key.gsqf-pa-pinned {
+  color: var(--gsqf-ink);
+  font-weight: 650;
+}
+
+.gsqf-pa-hint {
+  margin: 0.2rem 0 0.25rem;
+  font-size: calc(0.72rem * var(--gsqf-type, 1));
+  text-align: center;
+  color: var(--gsqf-muted);
+  opacity: 0.85;
+}
+
+.gsqf-swatch.gsqf-pa-swatch {
+  background: var(--gsqf-pa);
+}
+
+.gsqf-pa-variants {
+  margin-top: 0.35rem;
+}
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="paper-approximation"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 24.4rem; /* the stage at 375 px */
+  }
+}
+/* the swatches of the legend are backgrounds, which print leaves out by default */
+.graphshapiq-explorer-figure[data-figure="paper-approximation"] .gsqf-swatch {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* ===== end: paper-approximation ===== */
+
+/* ===== figure: orders ===== */
+.graphshapiq-explorer-figure[data-figure="orders"] {
+  --gsqf-guess: 28.5rem;
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="orders"] .graphshapiq-explorer-figure-stage {
+    --gsqf-guess: 33rem;
+  }
+}
+
+.gsqf-ords-bar {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.65rem;
+}
+
+.gsqf-ords .gsqf-legend {
+  margin: 0 0 0.5rem;
+}
+
+/* what all MIs of a molecule sum to: an ink line (and its swatch, upright) */
+.gsqf-chart .gsqf-ords-net {
+  stroke: var(--gsqf-ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.gsqf-swatch.gsqf-ords-net {
+  width: 2px;
+  height: 0.8rem;
+  border-radius: 1px;
+  background: var(--gsqf-ink);
+  vertical-align: -0.15rem;
+}
+
+.gsqf-chart .gsqf-ords-bar {
+  fill-opacity: 0.85;
+}
+
+/* the molecule shown */
+.gsqf-chart .gsqf-ords-band {
+  fill: var(--shapiq-amber-soft);
+}
+
+.gsqf-chart .gsqf-ords-size,
+.gsqf-chart .gsqf-ords-head {
+  font-size: calc(10px * var(--gsqf-type, 1));
+}
+/* ===== end: orders ===== */
+
+/* ===== figure: algorithm ===== */
+/* Algorithm 1 as a diff against the model-agnostic computation, in a box of the page's statements
+   (custom.css, div.shapiq-statement): the Require line with the sliders and the molecule, the lines
+   with a clearly separated two-column ledger comparing what each step produces, and the Return line.
+   Every row has a fixed height, so that nothing moves with the molecule, l, k or MathJax. */
+.graphshapiq-explorer-figure[data-figure="algorithm"] {
+  --gsqf-guess: 40.1rem; /* the stage at 1280 px: 641 px */
+  --gsqf-al-divider: var(--gsqf-line);
+  --gsqf-al-row-sep: color-mix(in srgb, var(--gsqf-line) 75%, transparent);
+  --gsqf-al-agn-col: rgba(91, 98, 117, 0.045);
+  --gsqf-al-agn-border: rgba(91, 98, 117, 0.17);
+  --gsqf-al-agn-badge-bg: rgba(91, 98, 117, 0.11);
+  --gsqf-al-gsq-col: rgba(245, 163, 0, 0.08);
+  --gsqf-al-gsq-border: rgba(245, 163, 0, 0.36);
+  --gsqf-al-gsq-badge-bg: rgba(245, 163, 0, 0.22);
+  --gsqf-al-gsq-badge-border: rgba(245, 163, 0, 0.45);
+  --gsqf-al-amber-ink: var(--shapiq-amber-ink, #8c5800);
+  --gsqf-al-minus-bg: rgba(214, 0, 63, 0.05);
+  --gsqf-al-minus-hover: rgba(214, 0, 63, 0.1);
+  --gsqf-al-minus-cell: rgba(214, 0, 63, 0.055);
+  --gsqf-al-minus-badge-bg: rgba(214, 0, 63, 0.12);
+  --gsqf-al-minus-badge-fg: #b80036;
+  --gsqf-al-minus-accent: rgba(214, 0, 63, 0.55);
+  --gsqf-al-plus-bg: rgba(245, 163, 0, 0.13);
+  --gsqf-al-plus-cell: rgba(245, 163, 0, 0.12);
+  --gsqf-al-plus-badge-bg: rgba(245, 163, 0, 0.26);
+  --gsqf-al-plus-accent: var(--shapiq-amber, #f5a300);
+  --gsqf-al-edge: transparent;
+  --gsqf-al-zero-fg: #a33350;
+  --gsqf-al-bar-bg: var(--gsqf-page);
+  --gsqf-al-bar-border: color-mix(in srgb, var(--shapiq-amber, #f5a300) 28%, var(--gsqf-line));
+}
+
+body[data-theme="dark"] .graphshapiq-explorer-figure[data-figure="algorithm"] {
+  --gsqf-al-agn-col: rgba(255, 255, 255, 0.03);
+  --gsqf-al-agn-border: rgba(255, 255, 255, 0.11);
+  --gsqf-al-agn-badge-bg: rgba(255, 255, 255, 0.08);
+  --gsqf-al-gsq-col: rgba(245, 163, 0, 0.09);
+  --gsqf-al-gsq-border: rgba(245, 163, 0, 0.42);
+  --gsqf-al-gsq-badge-bg: rgba(245, 163, 0, 0.22);
+  --gsqf-al-gsq-badge-border: rgba(245, 163, 0, 0.55);
+  --gsqf-al-amber-ink: var(--shapiq-amber-ink, #ffc24d);
+  --gsqf-al-minus-bg: rgba(255, 61, 116, 0.08);
+  --gsqf-al-minus-hover: rgba(255, 61, 116, 0.15);
+  --gsqf-al-minus-cell: rgba(255, 61, 116, 0.08);
+  --gsqf-al-minus-badge-bg: rgba(255, 61, 116, 0.2);
+  --gsqf-al-minus-badge-fg: #ff6b96;
+  --gsqf-al-minus-accent: rgba(255, 61, 116, 0.65);
+  --gsqf-al-plus-bg: rgba(245, 163, 0, 0.11);
+  --gsqf-al-plus-cell: rgba(245, 163, 0, 0.14);
+  --gsqf-al-plus-badge-bg: rgba(245, 163, 0, 0.24);
+  --gsqf-al-edge: rgba(245, 163, 0, 0.45);
+  --gsqf-al-zero-fg: #f08ca3;
+  --gsqf-al-bar-bg: color-mix(in srgb, var(--gsqf-page) 88%, var(--gsqf-raised));
+  --gsqf-al-bar-border: rgba(245, 163, 0, 0.32);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) .graphshapiq-explorer-figure[data-figure="algorithm"] {
+    --gsqf-al-agn-col: rgba(255, 255, 255, 0.03);
+    --gsqf-al-agn-border: rgba(255, 255, 255, 0.11);
+    --gsqf-al-agn-badge-bg: rgba(255, 255, 255, 0.08);
+    --gsqf-al-gsq-col: rgba(245, 163, 0, 0.09);
+    --gsqf-al-gsq-border: rgba(245, 163, 0, 0.42);
+    --gsqf-al-gsq-badge-bg: rgba(245, 163, 0, 0.22);
+    --gsqf-al-gsq-badge-border: rgba(245, 163, 0, 0.55);
+    --gsqf-al-amber-ink: var(--shapiq-amber-ink, #ffc24d);
+    --gsqf-al-minus-bg: rgba(255, 61, 116, 0.08);
+    --gsqf-al-minus-hover: rgba(255, 61, 116, 0.15);
+    --gsqf-al-minus-cell: rgba(255, 61, 116, 0.08);
+    --gsqf-al-minus-badge-bg: rgba(255, 61, 116, 0.2);
+    --gsqf-al-minus-badge-fg: #ff6b96;
+    --gsqf-al-minus-accent: rgba(255, 61, 116, 0.65);
+    --gsqf-al-plus-bg: rgba(245, 163, 0, 0.11);
+    --gsqf-al-plus-cell: rgba(245, 163, 0, 0.14);
+    --gsqf-al-plus-badge-bg: rgba(245, 163, 0, 0.24);
+    --gsqf-al-edge: rgba(245, 163, 0, 0.45);
+    --gsqf-al-zero-fg: #f08ca3;
+    --gsqf-al-bar-bg: color-mix(in srgb, var(--gsqf-page) 88%, var(--gsqf-raised));
+    --gsqf-al-bar-border: rgba(245, 163, 0, 0.32);
+  }
+}
+
+@container (max-width: 34rem) {
+  .graphshapiq-explorer-figure[data-figure="algorithm"] {
+    --gsqf-guess: 58.9rem; /* at 375 px: 942 px */
+  }
+}
+
+/* with JavaScript, the figure shows the lines; the caption's copy of them is for the page without
+   it and for the PDF */
+@media (scripting: enabled) {
+  .graphshapiq-explorer-figure[data-figure="algorithm"] .graphshapiq-algorithm-lines {
+    display: none;
+  }
+}
+
+.graphshapiq-explorer-figure .graphshapiq-algorithm-lines {
+  margin-top: 0.5rem;
+}
+
+.graphshapiq-algorithm-lines ol {
+  margin: 0.3rem 0;
+}
+
+/* the lines that the page's MathJax typesets once, out of sight */
+.gsqf-al-typeset {
+  position: absolute;
+  top: 0;
+  left: -9999px;
+  visibility: hidden;
+}
+
+.gsqf-al {
+  padding: 0.85rem 1rem 0.6rem;
+  border: 1px solid var(--color-background-border, var(--gsqf-line));
+  border-left: 4px solid var(--shapiq-amber, #f5a300);
+  border-radius: var(--shapiq-radius-small, 8px);
+  background: var(--color-background-secondary, var(--gsqf-raised));
+  color: var(--gsqf-ink);
+}
+
+.gsqf-al p {
+  margin: 0;
+}
+
+.gsqf-al-title {
+  margin-bottom: 0.45rem !important;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.gsqf-al-title strong {
+  font-weight: 700;
+  color: var(--shapiq-amber, #f5a300);
+}
+
+/* a line of the algorithm: HTML in the paper's symbols, until MathJax has typeset it */
+.gsqf-al-math {
+  position: relative;
+  display: inline-block;
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Times New Roman", serif;
+  font-size: 1.05em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.gsqf-al-math.gsqf-al-tex {
+  font-family: inherit;
+  font-size: 0.96em;
+}
+
+.gsqf-al-math mjx-container {
+  margin: 0 !important;
+}
+
+.gsqf-al-math sub,
+.gsqf-al-math sup {
+  font-size: 0.7em;
+  line-height: 0;
+}
+
+.gsqf-al-math code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--font-stack--monospace, ui-monospace, monospace);
+  font-size: 0.86em;
+  color: inherit;
+}
+
+.gsqf-al-math .gsqf-al-cal {
+  font-style: normal;
+}
+
+.gsqf-al-math .gsqf-al-big {
+  font-size: 1.25em;
+  vertical-align: -0.08em;
+}
+
+/* a superscript over a subscript: N with (l) over i */
+.gsqf-al-math .gsqf-al-ss {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: -0.35em;
+  line-height: 1;
+  font-size: 0.7em;
+}
+
+.gsqf-al-math .gsqf-al-ss sup,
+.gsqf-al-math .gsqf-al-ss sub {
+  font-size: 1em;
+  line-height: 1.05;
+}
+
+/* the Require line, the sliders and the molecule beside them */
+.gsqf-al-require {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 9.5rem;
+  grid-template-areas:
+    "req req"
+    "sliders art"
+    "hint hint";
+  column-gap: 1rem;
+  align-items: center;
+}
+
+.gsqf-al-req {
+  grid-area: req;
+  height: 1.6rem;
+  line-height: 1.6rem;
+  white-space: nowrap;
+}
+
+.gsqf-al-chunk {
+  white-space: nowrap;
+}
+
+.gsqf-al-sliders {
+  grid-area: sliders;
+}
+
+.gsqf-al .gsqf-slider {
+  margin: 0;
+}
+
+.gsqf-al .gsqf-al-sym {
+  width: 0.9rem;
+  text-align: center;
+  font-size: calc(1rem / var(--gsqf-type, 1) / 0.78);
+  color: var(--gsqf-ink);
+}
+
+.gsqf-al-word {
+  width: 4.2rem;
+}
+
+.gsqf-al-art {
+  grid-area: art;
+}
+
+.gsqf-al-art .gsqf-molecule {
+  aspect-ratio: 100 / 70;
+}
+
+.gsqf-al-glow circle,
+.gsqf-al-glow line {
+  fill: var(--shapiq-amber, #f5a300);
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-linecap: round;
+  opacity: 0;
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-al-glow .gsqf-al-on {
+  opacity: 0.22;
+}
+
+.gsqf-al-art .gsqf-atom,
+.gsqf-al-art .gsqf-bond {
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-al-frame {
+  fill: none;
+  stroke: var(--shapiq-amber, #f5a300);
+  stroke-width: 2.4px;
+  vector-effect: non-scaling-stroke;
+  transition: opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-al-frame.gsqf-al-off {
+  opacity: 0;
+}
+
+/* the label under the sliders: the largest field, or all of N, in one place */
+.gsqf-al-labels {
+  display: grid;
+  justify-items: start;
+  height: 1.3rem;
+  margin-top: 0.15rem;
+  padding-left: 1.5rem;
+  font-size: calc(0.76rem * var(--gsqf-type, 1));
+  line-height: 1.3rem;
+  white-space: nowrap;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-label {
+  grid-area: 1 / 1;
+  transition: opacity 140ms ease-out;
+}
+
+.gsqf-al-label.gsqf-al-off {
+  opacity: 0;
+}
+
+.gsqf-al-label strong {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-al-hint {
+  grid-area: hint;
+  margin-top: 0.35rem !important;
+  font-size: calc(0.71rem * var(--gsqf-type, 1));
+  line-height: 1.35;
+  color: var(--gsqf-muted);
+  opacity: 0.9;
+}
+
+/* the lines: marker, number, code + subtitle | Model-agnostic column | GraphSHAP-IQ column */
+.gsqf-al-lines {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.55rem 1.3rem minmax(0, 1fr) 8.2rem 8.8rem;
+  margin: 0.5rem 0 0.45rem;
+}
+
+/* continuous vertical divider & column rails behind the cells */
+.gsqf-al-divider {
+  grid-column: 3;
+  grid-row: 1 / 8;
+  border-right: 1px solid var(--gsqf-al-divider);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.gsqf-al-rail {
+  grid-row: 1 / 8;
+  border-radius: 8px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.gsqf-al-rail-agn {
+  grid-column: 4;
+  margin: 0 0.22rem 0 0.55rem;
+  background: var(--gsqf-al-agn-col);
+  border: 1px solid var(--gsqf-al-agn-border);
+}
+
+.gsqf-al-rail-gsq {
+  grid-column: 5;
+  margin: 0 0 0 0.22rem;
+  background: var(--gsqf-al-gsq-col);
+  border: 1px solid var(--gsqf-al-gsq-border);
+}
+
+.gsqf-al-row {
+  display: contents;
+}
+
+/* explicit row placement so cells layer cleanly on top of the full-height rails */
+.gsqf-al-head > * { grid-row: 1; }
+.gsqf-al-minus > * { grid-row: 2; }
+.gsqf-al-plus > * { grid-row: 3; }
+.gsqf-al-step2 > * { grid-row: 4; }
+.gsqf-al-bar > * { grid-row: 5; }
+.gsqf-al-step3 > * { grid-row: 6; }
+.gsqf-al-step4 > * { grid-row: 7; }
+
+.gsqf-al-mark { grid-column: 1; }
+.gsqf-al-no { grid-column: 2; }
+.gsqf-al-code { grid-column: 3; }
+.gsqf-al-agn { grid-column: 4; }
+.gsqf-al-gsq { grid-column: 5; }
+
+.gsqf-al-row > * {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  height: 3.05rem;
+  transition:
+    background-color var(--gsqf-duration) var(--gsqf-ease),
+    opacity var(--gsqf-duration) var(--gsqf-ease);
+}
+
+/* subtle horizontal row separators between steps */
+.gsqf-al-head > * {
+  height: 2.8rem;
+  border-bottom: 1px solid var(--gsqf-al-divider);
+}
+
+.gsqf-al-step2 > *,
+.gsqf-al-step3 > *,
+.gsqf-al-step4 > * {
+  border-top: 1px solid var(--gsqf-al-row-sep);
+}
+
+/* align horizontal separators & cell fills strictly inside the 1px column rail borders */
+.gsqf-al-row > .gsqf-al-agn {
+  margin: 0 calc(0.22rem + 1px) 0 calc(0.55rem + 1px);
+  padding: 0 0.6rem;
+}
+
+.gsqf-al-row > .gsqf-al-gsq {
+  margin: 0 1px 0 calc(0.22rem + 1px);
+  padding: 0 0.6rem;
+}
+
+.gsqf-al-head-code {
+  grid-column: 1 / 4;
+  padding: 0 0.65rem 0 0.25rem;
+  font-size: calc(0.68rem * var(--gsqf-type, 1));
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-colhead {
+  flex-direction: column;
+  align-items: center !important;
+  justify-content: center;
+  gap: 0.16rem;
+  text-align: center;
+  font-variant-numeric: normal;
+}
+
+.gsqf-al-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  font-size: calc(0.7rem * var(--gsqf-type, 1));
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.gsqf-al-badge-agn {
+  background: var(--gsqf-al-agn-badge-bg);
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-badge-gsq {
+  background: var(--gsqf-al-gsq-badge-bg);
+  border: 1px solid var(--gsqf-al-gsq-badge-border);
+  color: var(--gsqf-al-amber-ink);
+}
+
+.gsqf-al-colsub {
+  font-size: calc(0.64rem * var(--gsqf-type, 1)) !important;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-al-head .gsqf-al-gsq .gsqf-al-colsub {
+  color: var(--gsqf-al-amber-ink);
+  opacity: 0.85;
+}
+
+.gsqf-al-mark {
+  justify-content: center;
+  padding-left: 0.2rem;
+}
+
+.gsqf-al-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.12rem;
+  height: 1.12rem;
+  border-radius: 4px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.gsqf-al-diff-minus {
+  background: var(--gsqf-al-minus-badge-bg);
+  color: var(--gsqf-al-minus-badge-fg);
+}
+
+.gsqf-al-diff-plus {
+  background: var(--gsqf-al-plus-badge-bg);
+  color: var(--gsqf-al-amber-ink);
+}
+
+.gsqf-al-no {
+  justify-content: flex-end;
+  padding-right: 0.3rem;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-code {
+  flex-direction: column;
+  align-items: flex-start !important;
+  justify-content: center;
+  gap: 0.16rem;
+  min-width: 0;
+  padding-right: 0.65rem;
+  overflow: hidden;
+}
+
+.gsqf-al-sub {
+  font-size: calc(0.69rem * var(--gsqf-type, 1));
+  line-height: 1.15;
+  color: var(--gsqf-muted);
+  white-space: nowrap;
+}
+
+.gsqf-al-num {
+  flex-direction: column;
+  align-items: flex-end !important;
+  justify-content: center;
+  gap: 0.08rem;
+  font-size: 0.92rem;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gsqf-al-num small {
+  font-size: calc(0.67rem * var(--gsqf-type, 1));
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-agn {
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-gsq {
+  font-weight: 700;
+  color: var(--gsqf-ink);
+}
+
+.gsqf-al-empty {
+  align-items: center !important;
+}
+
+.gsqf-al-dash {
+  font-weight: 400;
+  font-size: 0.9rem;
+  color: var(--gsqf-muted);
+  opacity: 0.42;
+}
+
+/* line 1 (-) as the model-agnostic computation has it: rose-tinted diff + struck formula */
+.gsqf-al-minus > * {
+  height: 3.1rem;
+  cursor: pointer;
+}
+
+.gsqf-al-minus > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code) {
+  background: var(--gsqf-al-minus-bg);
+}
+
+.gsqf-al-minus > .gsqf-al-mark {
+  border-radius: 6px 0 0 0;
+  box-shadow: inset 3px 0 0 var(--gsqf-al-minus-accent);
+}
+
+.gsqf-al-minus > .gsqf-al-agn {
+  background: var(--gsqf-al-minus-cell);
+}
+
+.gsqf-al-minus .gsqf-al-code {
+  color: var(--gsqf-muted);
+}
+
+.gsqf-al-minus .gsqf-al-math {
+  opacity: 0.72;
+}
+
+.gsqf-al-minus .gsqf-al-math::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -0.1em;
+  left: -0.1em;
+  height: 1.5px;
+  background: var(--gsqf-al-minus-badge-fg);
+  opacity: 0.65;
+}
+
+.gsqf-al-minus.gsqf-al-pointed > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code, .gsqf-al-agn) {
+  background: var(--gsqf-al-minus-hover);
+}
+
+.gsqf-al-minus.gsqf-al-pointed .gsqf-al-math {
+  opacity: 0.95;
+}
+
+.gsqf-al-minus .gsqf-al-code:focus-visible,
+.gsqf-al-plus .gsqf-al-code:focus-visible {
+  outline: 2px solid var(--shapiq-amber, #f5a300);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* line 1 (+) as GraphSHAP-IQ has it: the only changed line */
+.gsqf-al-plus > * {
+  height: 3.35rem;
+  cursor: pointer;
+  border-top: 1px solid var(--gsqf-al-row-sep);
+}
+
+.gsqf-al-plus > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code) {
+  background: var(--gsqf-al-plus-bg);
+  box-shadow: inset 0 1px 0 var(--gsqf-al-edge), inset 0 -1px 0 var(--gsqf-al-edge);
+}
+
+.gsqf-al-plus > .gsqf-al-mark {
+  border-radius: 0 0 0 6px;
+  box-shadow:
+    inset 3px 0 0 var(--gsqf-al-plus-accent),
+    inset 0 1px 0 var(--gsqf-al-edge),
+    inset 0 -1px 0 var(--gsqf-al-edge);
+}
+
+.gsqf-al-plus > .gsqf-al-gsq {
+  background: var(--gsqf-al-plus-cell);
+}
+
+.gsqf-al-plus .gsqf-al-no {
+  color: var(--gsqf-al-amber-ink);
+  font-weight: 650;
+}
+
+.gsqf-al-plus .gsqf-al-sub {
+  color: var(--gsqf-al-amber-ink);
+  font-weight: 550;
+}
+
+.gsqf-al-plus.gsqf-al-dim > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code, .gsqf-al-gsq) {
+  opacity: 0.58;
+}
+
+/* step 2 + proportional savings bar spanning the two ledger columns */
+.gsqf-al-step2 > * {
+  height: 2.75rem;
+}
+
+.gsqf-al-bar > .gsqf-al-bar-box {
+  grid-column: 4 / 6;
+  grid-row: 5;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.25rem;
+  height: 2.35rem;
+  margin: 0 0 0.35rem 0.55rem;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--gsqf-al-bar-border);
+  background: var(--gsqf-al-bar-bg);
+}
+
+.gsqf-al-track {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--gsqf-line);
+  overflow: hidden;
+}
+
+.gsqf-al-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  min-width: 4px;
+  border-radius: 999px;
+  background: var(--shapiq-amber, #f5a300);
+  transition: width var(--gsqf-duration) var(--gsqf-ease);
+}
+
+.gsqf-al-pct {
+  font-size: calc(0.71rem * var(--gsqf-type, 1));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  text-align: right;
+  color: var(--gsqf-al-amber-ink);
+  white-space: nowrap;
+}
+
+.gsqf-al-pct.gsqf-al-pct-full {
+  color: var(--gsqf-muted);
+  font-weight: 600;
+}
+
+/* step 3 wasted zeros callout & step 4 exact match punchline */
+.gsqf-al-zero-note.gsqf-al-has-zero {
+  color: var(--gsqf-al-zero-fg);
+  font-weight: 600;
+}
+
+.gsqf-al-exact {
+  color: var(--gsqf-al-amber-ink) !important;
+  font-weight: 650 !important;
+}
+
+.gsqf-al-return {
+  height: 1.7rem;
+  line-height: 1.7rem;
+}
+
+.gsqf-al-in {
+  animation: gsqf-in 220ms ease-out both;
+}
+
+/* a narrow figure: the Require line on two lines, each step stacked with separated 50/50 columns */
+@container (max-width: 34rem) {
+  .gsqf-al {
+    padding: 0.75rem 0.75rem 0.5rem;
+  }
+
+  .gsqf-al-require {
+    grid-template-columns: minmax(0, 1fr) 8.2rem;
+    column-gap: 0.6rem;
+  }
+
+  .gsqf-al-labels {
+    padding-left: 0;
+  }
+
+  .gsqf-al-req {
+    height: auto;
+    min-height: 2.9rem;
+    line-height: 1.45;
+    white-space: normal;
+  }
+
+  .gsqf-al-word {
+    display: none;
+  }
+
+  .gsqf-al-divider,
+  .gsqf-al-rail {
+    display: none;
+  }
+
+  /* columns 1..3 sum to 50% and column 4 is 50%, so both ledger columns match exactly */
+  .gsqf-al-lines {
+    grid-template-columns: 1.45rem 1.25rem minmax(0, calc(50% - 2.7rem)) minmax(0, 50%);
+    column-gap: 0;
+    margin: 0.45rem 0 0.35rem;
+  }
+
+  /* release desktop explicit row numbers so stacked two-row steps flow naturally */
+  .gsqf-al-head > *,
+  .gsqf-al-minus > *,
+  .gsqf-al-plus > *,
+  .gsqf-al-step2 > *,
+  .gsqf-al-bar > *,
+  .gsqf-al-step3 > *,
+  .gsqf-al-step4 > * {
+    grid-row: auto;
+  }
+
+  .gsqf-al-head-code {
+    display: none;
+  }
+
+  .gsqf-al-head > .gsqf-al-agn,
+  .gsqf-al-row > .gsqf-al-agn {
+    grid-column: 1 / 4;
+    margin: 0.15rem 0.25rem 0.35rem 0;
+    padding: 0.28rem 0.55rem;
+    border-radius: 6px;
+    background: var(--gsqf-al-agn-col);
+    border: 1px solid var(--gsqf-al-agn-border);
+  }
+
+  .gsqf-al-head > .gsqf-al-gsq,
+  .gsqf-al-row > .gsqf-al-gsq {
+    grid-column: 4 / 5;
+    margin: 0.15rem 0 0.35rem 0.25rem;
+    padding: 0.28rem 0.55rem;
+    border-radius: 6px;
+    background: var(--gsqf-al-gsq-col);
+    border: 1px solid var(--gsqf-al-gsq-border);
+  }
+
+  .gsqf-al-head > .gsqf-al-agn,
+  .gsqf-al-head > .gsqf-al-gsq {
+    height: auto;
+    min-height: 2.55rem;
+    margin-top: 0;
+    margin-bottom: 0.45rem;
+  }
+
+  .gsqf-al-row > .gsqf-al-mark {
+    grid-column: 1;
+    height: 2.75rem;
+    padding-left: 0.15rem;
+  }
+
+  .gsqf-al-row > .gsqf-al-no {
+    grid-column: 2;
+    height: 2.75rem;
+  }
+
+  .gsqf-al-row > .gsqf-al-code {
+    grid-column: 3 / 5;
+    height: 2.75rem;
+    padding-right: 0.35rem;
+  }
+
+  .gsqf-al-plus > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code) {
+    height: 3.1rem;
+  }
+
+  .gsqf-al-row > .gsqf-al-num:not(.gsqf-al-colhead) {
+    height: 2.35rem;
+  }
+
+  .gsqf-al-step2 > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code),
+  .gsqf-al-step3 > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code),
+  .gsqf-al-step4 > :is(.gsqf-al-mark, .gsqf-al-no, .gsqf-al-code) {
+    border-top: 1px solid var(--gsqf-al-row-sep);
+  }
+
+  .gsqf-al-step2 > .gsqf-al-agn,
+  .gsqf-al-step3 > .gsqf-al-agn,
+  .gsqf-al-step4 > .gsqf-al-agn {
+    border-top-color: var(--gsqf-al-agn-border);
+  }
+
+  .gsqf-al-step2 > .gsqf-al-gsq,
+  .gsqf-al-step3 > .gsqf-al-gsq,
+  .gsqf-al-step4 > .gsqf-al-gsq {
+    border-top-color: var(--gsqf-al-gsq-border);
+  }
+
+  .gsqf-al-minus > .gsqf-al-mark {
+    border-radius: 6px 0 0 6px;
+  }
+
+  .gsqf-al-minus > .gsqf-al-code {
+    border-radius: 0 6px 6px 0;
+  }
+
+  .gsqf-al-minus > .gsqf-al-agn {
+    background: var(--gsqf-al-minus-cell);
+    border-color: var(--gsqf-al-minus-accent);
+  }
+
+  .gsqf-al-plus > .gsqf-al-mark {
+    border-radius: 6px 0 0 6px;
+  }
+
+  .gsqf-al-plus > .gsqf-al-code {
+    border-radius: 0 6px 6px 0;
+  }
+
+  .gsqf-al-plus > .gsqf-al-gsq {
+    background: var(--gsqf-al-plus-cell);
+    border-color: var(--gsqf-al-plus-accent);
+  }
+
+  .gsqf-al-bar > .gsqf-al-bar-box {
+    grid-column: 1 / 5;
+    grid-row: auto;
+    margin: 0.05rem 0 0.45rem;
+  }
+}
+/* ===== end: algorithm ===== */
