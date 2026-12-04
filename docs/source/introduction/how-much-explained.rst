@@ -1,338 +1,506 @@
+.. role:: orders-red
+.. role:: orders-blue
+.. role:: orders-orange
+
 How Much Does an Explanation Explain?
 =====================================
 
-.. rst-class:: shapiq-examples-lead
+.. container:: orders-opening
 
-An explanation of a prediction can say little or everything: one number per player, the Shapley
-values, or a value for every group of players, the full decomposition, which is the model itself.
-Between them lie the Shapley interactions of every order. This page builds one figure up, step by
-step. Every figure shows the same example: choose another in any of them, and all of them follow.
+   .. shapiq-demo:: orders
+      :step: full
+      :fallback: images/hero_orders.png
+      :alt: Layers floating above a molecule, each the molecule's explanation at one order of interaction: the Shapley values on top, then the Shapley interactions of order 2, 3 and 4, blank layers standing for the orders 5 to 9, and the full decomposition of all 30 atoms the last; below the molecule, the mechanism, the model itself. Beside them, a plot of their fit to the model rises from R² = 0.36 to 1, a point at the height of every layer.
 
-.. the figure of demos/orders, a step of it at a time (:step:); the figures of a page share their
-   example. Without JavaScript, the last one shows its static image.
+   .. rst-class:: orders-more
+
+   :ref:`Read the step-by-step guide <orders-sec-summary>`
+
+----
+
+.. _orders-sec-summary:
+
+.. rst-class:: orders-summary
+
+Summary
+-------
+
+Feature-based explanations of machine learning models face an **expressivity–interpretability
+trade-off**. At one extreme, first-order attributions such as Shapley values assign a single score
+to each feature. They are simple, additive, and easy to interpret, but they ignore higher-order
+dependencies between features. At the other extreme, the full decomposition assigns a value to
+every possible subset of features. It reproduces the model exactly, yet grows exponentially with
+the number of features and cannot be interpreted directly.
+
+**Shapley interactions** interpolate between these two extremes. By extending individual
+attributions to pairs, triples, and larger groups of features, they capture synergies and
+redundancies while keeping explanatory complexity under control. To quantify how much of a model's
+behavior each explanation order actually captures, the demo pairs every order with a **faithfulness
+score** (:math:`R^2`, from 0 to 1). **Across all five examples on this page, first-order Shapley
+values leave a substantial part of the model unexplained, whereas second-order interactions recover
+most of the remaining gap.**
 
 
-A Model and Its Prediction
---------------------------
+Decomposing a Prediction by Interaction Order
+---------------------------------------------
 
-A model :math:`f` takes an input :math:`x` and returns a prediction :math:`f(x)`: whether a
-molecule is mutagenic, for a graph neural network; a house's price, for XGBoost or TabPFN; the
-prices of 2,000 houses across California; how well a photo matches its caption, for SigLIP 2. The
-input is made of players: atoms, features, or the photo's patches and the caption's words. Why this
-prediction?
+The interactive figure at the top combines the input, the model, every explanation order, and a
+faithfulness curve in a single view. This section builds that figure up in five stages, from the
+prediction task to the full decomposition. All interactive figures on this page stay synchronized:
+selecting another example in any figure updates all of them.
+
+.. the figure of demos/orders, built up one step at a time (:step:); the figures of a page share
+   their example. The hero above carries the static fallback image for browsers without JavaScript.
+
+The Prediction Task
+~~~~~~~~~~~~~~~~~~~
+
+A machine learning model :math:`f` maps an input :math:`x` to a prediction :math:`f(x)`. To
+explain this prediction using cooperative game theory, the input is partitioned into individual
+entities called **players**, such as the atoms of a molecule, the tabular features of a house, or
+the image patches and text tokens of a vision–language input. The explanation task is to attribute
+the prediction :math:`f(x)` to these players and their interactions.
+
+Select any of the five examples below to inspect its model and player setup.
 
 .. shapiq-demo:: orders
    :step: problem
 
+.. container:: orders-setup-notes
 
-The Mechanism
--------------
+   .. container:: orders-setup-note orders-setup-molecule is-active
 
-Below the input lies what the model does with it, its mechanism. However complex the model, its
-prediction adds up from the effects of its players and of every group of them, each a term of its
-own: the full decomposition, the Möbius transform :cite:p:`Grabisch.1999`. With :math:`n` players,
-there are up to :math:`2^n` of them, for 30 atoms over a billion. The mechanism is exact, and
-nobody can read it. The card above shows it on the input; where it is only estimated, it is
-blurred.
+      **Molecule (GCN).** A two-layer graph convolutional network (78% test accuracy) predicts
+      whether a 30-atom molecule from Mutagenicity :cite:p:`Morris.2020` is mutagenic
+      (:math:`p = 0.996`). The 30 atoms serve as the players: removing an atom sets its node
+      features to zero while keeping its bonds. Because a two-layer GCN aggregates information at
+      most two hops away, no interaction spans more than 10 atoms, and
+      :class:`~shapiq.graph.GraphSHAPIQ` :cite:p:`Muschalik.2025` computes the exact full
+      decomposition in 7,693 model evaluations (see the
+      :doc:`GraphSHAP-IQ demo <../demos/graphshapiq-explorer/index>` for more).
+
+   .. container:: orders-setup-note orders-setup-house
+
+      **One house (XGBoost).** An XGBoost ensemble of 300 trees of depth 5 (test
+      :math:`R^2 = 0.85`) predicts the value of a single house in Los Angeles ($221k). The 8
+      tabular features serve as the players: an absent feature is replaced by values sampled from
+      100 training houses (interventional explanations). Because each tree path splits on at most 5
+      features, :class:`~shapiq.TreeExplainer` computes the exact full decomposition up to order 5.
+
+   .. container:: orders-setup-note orders-setup-tabpfn
+
+      **One house, TabPFN.** The same Los Angeles house is valued at $172k by TabPFN
+      :cite:p:`Hollmann.2025`, a tabular foundation model conditioned on 2,000 training houses in
+      context (reaching the same test :math:`R^2 = 0.85` as XGBoost). Absent features are removed
+      directly from TabPFN's context via :class:`~shapiq.imputer.TabPFNImputer`
+      :cite:p:`Rundel.2024`. With :math:`2^8 = 256` feature subsets,
+      :class:`~shapiq.ExactComputer` evaluates every interaction order up to 8 exactly.
+
+   .. container:: orders-setup-note orders-setup-houses
+
+      **All houses (XGBoost).** The same depth-5 XGBoost model is explained across 2,000 test
+      houses in California ($41k to $551k). Each house is explained across its 8 features with
+      :class:`~shapiq.TreeExplainer`. Every dot on the map is colored by how much a selected
+      feature or interaction shifts that home's predicted price, providing a global view of
+      interactions across the dataset.
+
+   .. container:: orders-setup-note orders-setup-fixlip
+
+      **Describing images (SigLIP 2).** SigLIP 2 :cite:p:`Tschannen.2025` scores the similarity of
+      a photo and its caption across three examples from the
+      :doc:`FIxLIP demo <../demos/fixlip/index>` (use the thumbnails below the input to switch
+      photos). The players are 64 image patches and the caption's text tokens (74 to 83 players in
+      total), following FIxLIP :cite:p:`Baniecki.2025`. Because evaluating all :math:`2^{74}`
+      subsets is infeasible, :class:`~shapiq.approximator.ProxySHAP` :cite:p:`Thies.2026` fits an
+      XGBoost proxy to 10,000 sampled subsets.
+
+
+The Underlying Mechanism
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Below the input sits the :orders-orange:`orange` layer, which represents the model's underlying
+mechanism on this input.
+
+Regardless of the model architecture (a graph neural network, a tree ensemble, or a foundation
+model), its behavior across subsets of players can be decomposed exactly into the individual main
+effects of single players and the joint effects of every subset of players. Taken together, these
+terms form the **full decomposition** (the Möbius transform :cite:p:`Grabisch.1999`), which
+reconstructs the model's output on every subset of players without error.
+
+With :math:`n` players, however, this decomposition contains up to :math:`2^n` terms. For a
+30-atom molecule, that exceeds a billion terms. The full mechanism is completely expressive and
+exact, but infeasible to inspect directly. Where the full decomposition can only be estimated (as
+for SigLIP 2), the orange layer is shown blurred.
 
 .. shapiq-demo:: orders
    :step: mechanism
 
 
-The Shapley Values
-------------------
+First-Order Explanations: Shapley Values
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The simplest explanation gives every player one number, its Shapley value: red raises the
-prediction, blue lowers it. It floats above the input. But how much of the mechanism does it
-explain? Its faithfulness, :math:`R^2`, says how well it predicts what the model does when only
-some of the players are there, beside the layer: 1 is all of it. Point at the mechanism to compare.
-The card above names the strongest player, and marks a few players with a number: point at one
-(on a touch screen, tap it) to read what it adds.
+To obtain a human-readable summary, first-order attribution methods assign a single score to each
+player: its **Shapley value**. In the figure, this layer floats directly above the input, with
+:orders-red:`red` indicating a positive contribution and :orders-blue:`blue` indicating a negative
+contribution.
+
+The **faithfulness** (:math:`R^2`) plot on the right measures how accurately this first-order
+summary predicts the model's behavior when subsets of players are removed. A value of 0 indicates
+that the explanation tells no more than the number of present players, while 1 indicates an exact
+reconstruction of the model. On the molecule, Shapley values reach :math:`R^2 = 0.36`, leaving
+nearly two-thirds of the model's variation unexplained. On the Los Angeles house evaluated by TabPFN,
+first-order faithfulness drops to :math:`0.06`.
+
+.. admonition:: Try it
+   :class: tip
+
+   Hover (or tap) a numbered badge on the card to read that player's contribution, or hover the
+   :orders-orange:`Mechanism` layer at the bottom to compare the first-order summary with the full
+   model behavior.
 
 .. shapiq-demo:: orders
    :step: shapley
 
 
-Interactions, Order by Order
-----------------------------
+Higher-Order Explanations: Shapley Interactions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-What the Shapley values miss is what players do together. The Shapley interactions of order 2 add
-a value for every pair of players, those of order 3 for every three, and so on: FSII, the Faithful
-Shapley Interactions :cite:p:`Tsai.2022`, the explanation of each order that fits the model best.
-Every order is more detailed than the one above it, and more faithful. The pairs alone recover most
-of what the Shapley values miss. Point at the other orders, or drag the slider down through them,
-and see the fit rise. On the card, the numbers now also mark a few interactions, picked by hand
-for every order. Point at one, and the card says it in one sentence with one number. The number
-is the sum of all that its players add at that order, alone and together. Click a layer to keep it
-there, then point at its card. Only what is marked can be pointed at. A mark need not be hit
-exactly, the room around it answers too.
+First-order attributions merge each feature's individual effect with its joint effects with other
+features, so they cannot reveal synergies or redundancies between players. For example, latitude
+and longitude only locate a house when considered together, and a caption word only matches an
+image when paired with the corresponding image patches.
+
+**Shapley interactions** resolve this by extending attributions to groups of players up to a chosen
+maximum order :math:`k`:
+
+- **Order 2** assigns values to individual players and all *pairs* of players.
+- **Order 3** adds all *groups of three*.
+- **Order 4** adds all *groups of four*, and so on.
+
+Each layer in the figure shows the **Faithful Shapley Interaction Index (FSII)**
+:cite:p:`Tsai.2022`, which yields the most faithful additive approximation of the model at that
+order. Increasing the order from 1 to 2 already recovers most of the variation missed by Shapley
+values: faithfulness rises from :math:`0.36` to :math:`0.88` on the molecule, and from
+:math:`0.36` to :math:`0.995` on the XGBoost house.
+
+.. admonition:: Try it
+   :class: tip
+
+   Drag the slider down through orders 1 to 4 to observe how faithfulness increases with order.
+   Click a layer to pin it, then hover the numbered badges on the card; each tooltip reports the
+   combined contribution of the selected players at that order (their individual effects plus their
+   interactions).
 
 .. shapiq-demo:: orders
    :step: interactions
 
 
-Every Order
------------
+All Orders and the Full Decomposition
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Between order 4 and the last order, as many as there are players, lie blank layers, standing for
-the orders in between; point at one to see an order's explanation. The last layer is the full decomposition: the
-mechanism, explained exactly, with :math:`R^2 = 1`, unless it is estimated, when what it falls
-short of is the estimation gap.
+Continuing past order 4 yields the complete stack shown at the top of the page. The thin blank
+layers represent the intermediate orders between 4 and the highest active interaction order; hovering
+any of them previews that order's explanation. At the bottom of the stack sits the **full
+decomposition**, where the explanation matches the underlying mechanism.
+
+Two features of the faithfulness curve reflect structural and computational properties of the
+underlying model:
+
+- **Structural interaction ceiling.** Many model families cannot represent interactions beyond a
+  fixed order. Decision trees of depth 5 split on at most 5 features per path, so 5-FSII is already
+  exact. A two-layer GCN only aggregates nodes within two hops, so no group larger than 10 atoms
+  interacts; accordingly, the molecule's curve runs dashed from order 10 to 30.
+- **Estimation gap (hatched gray).** For large black-box models such as SigLIP 2 (74 to 83 players,
+  more than :math:`10^{22}` subsets), exact evaluation of all subsets is impossible. Instead,
+  ``shapiq`` fits a surrogate approximation from sampled subsets. The gray hatched **estimation
+  gap** indicates how much of the model's behavior the approximation leaves unexplained.
 
 .. shapiq-demo:: orders
    :step: full
-   :fallback: images/hero_orders.png
-   :alt: Layers floating above a molecule, each the molecule's explanation at one order of interaction: the Shapley values on top, then the Shapley interactions of order 2, 3 and 4, blank layers standing for the orders 5 to 9, and the full decomposition of all 30 atoms the last; below the molecule, the mechanism, the model itself. Beside them, a plot of their fit to the model rises from R² = 0.36 to 1, a point at the height of every layer.
 
 
 ----
 
-Further Information
--------------------
 
-How the fit of every order is measured, what the examples are, and how their explanations were
-computed with ``shapiq``. What Shapley interactions are, and when they tell more than Shapley
-values, is in :doc:`index`.
+Comparison Across the Five Examples
+-----------------------------------
 
-How the Fit Is Measured
-~~~~~~~~~~~~~~~~~~~~~~~
+Switching between the tabs in any figure above highlights how strongly interaction structure varies
+across model families, from depth-bounded tree ensembles to tabular foundation models and
+vision–language encoders. Across all five examples, first-order Shapley values miss a substantial
+share of the model's behavior, while pairwise interactions recover most of the gap.
 
-An explanation predicts what the model does with only some of the players: the sum of the values
-of their groups. The plot beside the layers shows, for every order, how much of the model's output
-on random coalitions this prediction reproduces, its :math:`R^2`: the explanation's faithfulness.
-The coalitions are drawn from the distribution of the Shapley values: a size :math:`s` from 1 to
-:math:`n - 1` with probability proportional to :math:`1 / (s (n - s))`, and every coalition of that
-size alike, the weights of KernelSHAP. Much of what the model does with them follows from how many
-players they hold, not from which (for the molecule, 98 % of the spread of its output), so
-:math:`R^2` measures the fit beyond size: it weighs the explanation's errors against the spread of
-the model's output among coalitions of the same size,
+.. list-table:: Faithfulness (:math:`R^2`) across the five examples
+   :class: shapiq-table
+   :header-rows: 1
+   :widths: 18 14 10 10 12 14 22
+
+   * - Example
+     - Model
+     - Order 1
+     - Order 2
+     - Full
+     - Method
+     - Key observation
+   * - **Molecule**
+     - 2-layer GCN
+     - 0.36
+     - 0.88
+     - 1.00 (exact)
+     - ``GraphSHAP-IQ``
+     - Pairs capture nitro-group bonds; order 4 reaches 0.998.
+   * - **One house**
+     - XGBoost (depth 5)
+     - 0.36
+     - 0.995
+     - 1.00 (exact)
+     - ``TreeExplainer``
+     - Latitude × longitude accounts for almost the entire gap.
+   * - **One house, TabPFN**
+     - TabPFN v2
+     - 0.06
+     - 0.84
+     - 1.00 (exact)
+     - ``TabPFNImputer``
+     - Same test accuracy as XGBoost, but stronger higher-order interactions.
+   * - **All houses**
+     - XGBoost (2,000 homes)
+     - 0.79 avg.
+     - 0.996 avg.
+     - 1.00 (exact)
+     - ``TreeExplainer``
+     - Pairwise location interactions dominate globally across California.
+   * - **Describing images**
+     - SigLIP 2 (3 photos)
+     - 0.22–0.68
+     - 0.60–0.85
+     - 0.77–0.92 (est.)
+     - ``ProxySHAP``
+     - Links caption words to image patches and reveals spurious correlations.
+
+
+----
+
+
+Faithfulness and Limitations
+----------------------------
+
+This section defines how the faithfulness score (:math:`R^2`) in the demo is computed and outlines
+practical considerations when choosing an explanation order.
+
+Measuring Faithfulness
+~~~~~~~~~~~~~~~~~~~~~~
+
+Any explanation up to order :math:`k` defines an additive surrogate :math:`\hat{v}` of the
+underlying explanation game :math:`v`: given a coalition :math:`S` of present players,
+:math:`\hat{v}(S)` sums the values of all single players and interactions contained in :math:`S`.
+
+To measure how faithfully :math:`\hat{v}` approximates :math:`v`, both are evaluated on coalitions
+drawn from the **Shapley distribution** (the weighting used by KernelSHAP): a coalition size
+:math:`s \in \{1, \dots, n - 1\}` is selected with probability proportional to
+:math:`1 / (s(n - s))`, and all coalitions of size :math:`s` are weighted equally.
+
+In many games, much of the variance in :math:`v(S)` depends only on how many players are present
+rather than which specific players are included. For the molecule, coalition size alone explains
+98% of the output variance, which would make a standard :math:`R^2` appear artificially high. The
+demo therefore reports :math:`R^2` beyond coalition size, comparing the explanation's squared
+error against the variance among coalitions of the same size:
 
 .. math::
 
    R^2 = 1 - \frac{\sum_S w(S) \, \big(v(S) - \hat{v}(S)\big)^2}{\sum_S w(S) \, \big(v(S) - \bar{v}_{|S|}\big)^2},
 
-with :math:`w` the distribution, :math:`v` the model, :math:`\hat{v}` the explanation, and
-:math:`\bar{v}_s` the model's mean output on the coalitions of size :math:`s`. At 0, the explanation
-tells no more than the number of players; at 1, it reproduces the model exactly. Under this
-distribution, FSII of every order is the best fit of its order to the model it explains, so for a
-model explained exactly, the fit never falls from one order to the next. The Shapley values give
-every player its share; what they miss is what players do only together. Every order recovers more
-of it, and the full decomposition is the model itself,
-written as a sum over groups of players: :math:`R^2 = 1`. Unless it is estimated: for a black box of
-many players, the full decomposition, too, is fit to a sample of the coalitions, and what its fit
-falls short of 1, hatched in gray in the plot, is the **estimation gap**. Many models have no
-interactions above some order: the trees of a given depth, the receptive fields of a graph neural
-network. From that order on, FSII equals the full decomposition: the houses' layers end there, at
-order 5, where the fit is exact, and the molecule's plot runs dashed from order 9 to
-:math:`n = 30`: the orders it skips, from 10 on, equal the full decomposition, and have no layer.
+where :math:`w(S)` is the Shapley weight of coalition :math:`S`, :math:`v(S)` is the game value,
+:math:`\hat{v}(S)` is the explanation's prediction, and :math:`\bar{v}_s` is the mean game value
+across coalitions of size :math:`s`.
 
-The Examples
-~~~~~~~~~~~~
+In words:
 
-**The molecule** is graph 71 of the Mutagenicity dataset of the TUDataset collection
-:cite:p:`Morris.2020`, 30 atoms with three nitro groups (NO\ :sub:`2`), which a graph convolutional
-network (GCN) classifies as mutagenic. Its players are the atoms; an absent atom keeps its bonds,
-and its features are zeros. The Shapley values credit the nitrogen atoms and fit the GCN with
-:math:`R^2 = 0.36`; the interactions of order 2 add the bonds of the nitro groups,
-:math:`R^2 = 0.88`, and those of order 4 pieces of the carbon rings and every nitro group with its
-carbon, :math:`R^2 = 0.998`: the explanation fits the model almost exactly. No group of more than
-10 atoms has a value: the GCN's receptive fields hold at most 10.
+- :math:`R^2 = 0` means the explanation predicts no better than the average output for a coalition
+  of size :math:`|S|`.
+- :math:`R^2 = 1` means the explanation reproduces the game output on every coalition exactly.
+- Under these weights, **FSII** of order :math:`k` :cite:p:`Tsai.2022` minimizes the numerator
+  among all order-:math:`k` explanations. For exact explanations, :math:`R^2` is monotonically
+  non-decreasing with order :math:`k`, and the full Möbius decomposition :cite:p:`Grabisch.1999`
+  achieves :math:`R^2 = 1`.
+- For approximate explanations, the full decomposition corresponds to the fitted proxy model (up to
+  depth 10 for SigLIP 2). The difference between its :math:`R^2` and 1 is the **estimation gap**
+  shown in hatched gray.
 
-**One house** in Los Angeles, valued by an XGBoost model of depth 5. Its players are the 8 features
-of the house; an absent feature takes its values from 100 training houses (interventional
-explanations). The Shapley values split the location into a negative longitude and a positive
-latitude and fit the model with :math:`R^2 = 0.36`. Latitude and longitude only together locate the
-house: with their interaction, the explanation of order 2 fits with :math:`R^2 = 0.995`. Every layer
-draws the explanation as a tree that grows one level per order: the features on top, and every group
-of :math:`k` features at level :math:`k`, joined to its features. The full decomposition is a tree
-of depth 5, as deep as the model's trees, whose paths split on at most 5 features: no blank layers,
-they end at 5-FSII, exact. Of the 494 test houses near downtown Los Angeles, the Shapley
-values of this one fit worse than those of 94 %.
+Practical Considerations
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-**One house, TabPFN**: the same house, valued by TabPFN :cite:p:`Hollmann.2025`, a transformer
-pretrained on synthetic tables, which predicts by reading 2,000 training houses together with the
-house (on the test houses, :math:`R^2 = 0.85`, as the trees). TabPFN is a black box, and nothing in
-it limits how many features act together: its full decomposition has a value for groups of every
-size, up to all 8 features, and only 8-FSII is exact. shapiq's
-:class:`~shapiq.imputer.TabPFNImputer` removes an absent feature from TabPFN's context instead of
-imputing it :cite:p:`Rundel.2024`, and with 8 features, all 256 subsets of them are evaluated. The
-Shapley values fit TabPFN with :math:`R^2 = 0.06`, barely more than the number of features alone:
-TabPFN weighs this house's features together. Pairs, latitude with longitude and the income with
-the rooms, lift the fit to 0.84, and every order more a little further, 0.95, 0.98, up to the full
-decomposition, which fits exactly.
+- **Balancing expressivity and interpretability.** Higher interaction orders improve faithfulness,
+  but the number of terms grows combinatorially: order 1 produces :math:`n` values, order 2 adds
+  :math:`\binom{n}{2}` pairs, and higher orders can yield thousands of terms. In practice, the best
+  choice is the lowest order whose faithfulness is sufficient for the analysis (often order 2).
+- **Sensitivity to feature removal.** Removal-based explanations depend on how absent players are
+  handled: zeroing node features (GCN), sampling 100 background houses (XGBoost), dropping columns
+  from TabPFN's context (:class:`~shapiq.imputer.TabPFNImputer`), or masking image patches and text
+  tokens (SigLIP 2).
+- **Approximation error in high dimensions.** When exact computation is infeasible, ``shapiq``
+  relies on approximation algorithms. Checking the estimation gap shows how closely the surrogate
+  matches the original model.
 
-**All houses**: 2,000 test houses, explained in the same way, on the map of California: a dot where
-every house is, in the color of what one feature, or one group of features, adds to its value or
-takes off it, and beside the map the explanation's features and groups, by how much each moves a
-house's value on average. The Shapley values credit the latitude most, by $87,000 on average: it
-raises the houses of the south and lowers those of the north, and the longitude does the opposite.
-On average, they fit with :math:`R^2 = 0.79`, and those of a quarter of all test houses below 0.73;
-with pairs of features, led by the interaction of latitude and longitude, which the map shows from
-order 2 on, the fit rises to 0.996. Point at another row to see it on the map, and at a house for
-its own values. The trees have depth 5, so no group of more than 5 features has a value, and
-5-FSII is exact.
 
-**Describing images**: the photo and caption are those of the
-:doc:`FIxLIP demo <../demos/fixlip/index>`: SigLIP 2 :cite:p:`Tschannen.2025` matches a photo and
-its caption, and the players are the photo's
-64 patches and the caption's 10 tokens, as in FIxLIP :cite:p:`Baniecki.2025`. SigLIP 2 is a black
-box: nothing in it gives its interactions exactly. :class:`~shapiq.approximator.ProxySHAP`
-:cite:p:`Thies.2026` fits an XGBoost proxy to 10,000 coalitions of the game, drawn from the
-distribution of the Shapley values; without its residual adjustment, the explanation is the
-proxy's full decomposition, read off its trees exactly, and every order of FSII follows from it.
-The proxy's trees may grow 10 deep, so the orders up to 10 each have an explanation of their own:
-the blank layers of the orders 5 to 9. The Shapley values fit SigLIP 2 with :math:`R^2 = 0.68`;
-pairs, which link "bird" and "white" to the egret's patch, lift the fit to 0.85, groups of three to
-0.89, and of four to 0.91. From order 5 on, the fit stays at 0.92, up to the full decomposition,
-the proxy itself; a higher order fits the proxy better, but SigLIP 2 only as far as the proxy does.
-The full decomposition falls short of 1 by 0.08, the estimation gap: what the proxy, fit to 10,000 of the :math:`2^{74}` coalitions, misses of
-SigLIP 2, which only all of them would spare.
+Explain It Yourself
+-------------------
 
-Two more photos of the FIxLIP demo are behind the same tab, explained in the same way: the small
-pictures under the input choose among them. A giraffe drinking at a pond: the pairs link the word
-"giraffe" to the giraffe's head, and to a dead tree in the background, where no giraffe is:
-together, the tree's patch and the word raise the match, on every order (:math:`R^2 = 0.22` for the
-Shapley values, 0.69 with pairs, 0.78 for the full decomposition). And a sign reading "juice
-theory" next to a traffic light: "traffic" and "light" attach to the red light, and the sign's
-words to its lettering, "juice" to the J and the u, "theory" to the letters RY, but not letter by
-letter: with the patch of the E and the O, "theory" lowers the match (0.28, 0.60, and 0.77). Their
-captions are longer and their proxies, the elephant's, miss more of SigLIP 2: the estimation gaps
-are 0.22 and 0.23.
+Every explanation shown in the demo was computed directly with ``shapiq``. Select a tab below for
+the core code snippet of each model family.
 
-How They Were Computed
-~~~~~~~~~~~~~~~~~~~~~~
+.. tab-set::
 
-**The molecule.** A GCN with two layers, a linear pooling, and a linear readout computes the
-embedding of an atom from the atoms within two bonds of it, its receptive field. Every interaction
-of atoms that share no receptive field is zero, so :class:`~shapiq.graph.GraphSHAPIQ`
-:cite:p:`Muschalik.2025` computes the full decomposition exactly from the subsets of the receptive
-fields: 7,693 evaluations of the model instead of :math:`2^{30}`. Every order of FSII follows from
-it without evaluating the model again:
+   .. tab-item:: Molecule
 
-.. code-block:: python
+      :class:`~shapiq.graph.GraphSHAPIQ` :cite:p:`Muschalik.2025` exploits the GCN's local
+      receptive fields to compute the exact full decomposition in 7,693 model evaluations instead
+      of :math:`2^{30}`, and then converts it to any order of FSII without re-evaluating the model:
 
-   from shapiq.graph import GraphSHAPIQ
-   from shapiq_games import GraphGame
+      .. code-block:: python
 
-   game = GraphGame(model, molecule, class_index=0)  # the logit of "mutagen"
-   graphshapiq = GraphSHAPIQ(game, game.graph)
-   print(graphshapiq.budget)  # 7693
+         from shapiq.graph import GraphSHAPIQ
+         from shapiq_games import GraphGame
 
-   full = graphshapiq("Moebius", order=game.n_players)  # the full decomposition, exactly
-   explanations = {k: graphshapiq("FSII", order=k) for k in (1, 2, 3, 4)}  # SV for k = 1
+         game = GraphGame(model, molecule, class_index=0)  # logit of "mutagen"
+         graphshapiq = GraphSHAPIQ(game, game.graph)
+         print(graphshapiq.budget)  # 7693
 
-The GCN is trained as in GraphSHAP-IQ's experiments: two GCN layers, each followed by batch
-normalization, LeakyReLU, and dropout, the embeddings of both layers summed over the atoms, and a
-linear readout, trained with Adam on 80 % of Mutagenicity. It classifies 78 % of the test molecules
-correctly, about as many as in the paper. It is not the paper's network, so its values differ from
-those of Figure 1, but they highlight the same nitro groups.
+         full = graphshapiq("Moebius", order=game.n_players)  # exact full decomposition
+         explanations = {k: graphshapiq("FSII", order=k) for k in (1, 2, 3, 4)}  # SV for k = 1
 
-**The houses.** :class:`~shapiq.TreeExplainer` explains tree ensembles exactly. In interventional
-mode, it computes interactions of any order for many houses at once, with the Woodelf algorithm
-when ``shapiq[tree]`` is installed:
+      The two-layer GCN is trained following the GraphSHAP-IQ setup (batch normalization,
+      LeakyReLU, dropout, sum pooling, and a linear readout, trained with Adam on 80% of
+      Mutagenicity), achieving 78% test accuracy.
 
-.. code-block:: python
+   .. tab-item:: Houses
 
-   import numpy as np
-   from sklearn.datasets import fetch_california_housing
-   from sklearn.model_selection import train_test_split
-   from xgboost import XGBRegressor
+      :class:`~shapiq.TreeExplainer` computes exact interactions of any order for tree ensembles
+      (using the Woodelf algorithm when ``shapiq[tree]`` is installed):
 
-   import shapiq
+      .. code-block:: python
 
-   X, y = fetch_california_housing(return_X_y=True)
-   X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=0)
-   model = XGBRegressor(n_estimators=300, max_depth=5, learning_rate=0.1, random_state=0)
-   model.fit(X_train, y_train)
+         import numpy as np
+         from sklearn.datasets import fetch_california_housing
+         from sklearn.model_selection import train_test_split
+         from xgboost import XGBRegressor
 
-   # an absent feature takes its values from 100 training houses
-   background = X_train[np.random.default_rng(0).choice(len(X_train), 100, replace=False)]
-   explainer = shapiq.TreeExplainer(
-       model, mode="interventional", reference_dataset=background, index="FSII", max_order=2
-   )
-   pairs = explainer.explain_X(X_test[:150])  # FSII of order 2 of 150 houses, in a second
-   print(pairs[0][(6, 7)])  # the interaction of latitude and longitude of the first house
+         import shapiq
 
-With ``index="Moebius"`` and ``max_order=8``, the explainer computes the full decomposition, from
-which the demo's scripts convert every order of FSII. On the test houses, the model reaches
-:math:`R^2 = 0.85`.
+         X, y = fetch_california_housing(return_X_y=True)
+         X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=0)
+         model = XGBRegressor(n_estimators=300, max_depth=5, learning_rate=0.1, random_state=0)
+         model.fit(X_train, y_train)
 
-**One house, TabPFN.** A black box with 8 features has only :math:`2^8 = 256` subsets of them:
-:class:`~shapiq.ExactComputer` evaluates the game on all of them and computes the full
-decomposition exactly. TabPFN makes one pass, with the features in their order, so that the game
-is the same on every run:
+         # an absent feature takes its values from 100 training houses
+         background = X_train[np.random.default_rng(0).choice(len(X_train), 100, replace=False)]
+         explainer = shapiq.TreeExplainer(
+             model, mode="interventional", reference_dataset=background, index="FSII", max_order=2
+         )
+         pairs = explainer.explain_X(X_test[:150])  # 2-FSII for 150 houses, in about a second
+         print(pairs[0][(6, 7)])  # latitude x longitude interaction of the first house
 
-.. code-block:: python
+      Pass ``index="Moebius"`` and ``max_order=8`` to obtain the full decomposition and convert
+      every order of FSII from it. On the test houses, this model reaches :math:`R^2 = 0.85`.
 
-   from tabpfn import TabPFNRegressor
-   from tabpfn.constants import ModelVersion
+   .. tab-item:: TabPFN
 
-   import shapiq
+      With 8 features, there are only :math:`2^8 = 256` subsets.
+      :class:`~shapiq.imputer.TabPFNImputer` drops absent columns from TabPFN's context, and
+      :class:`~shapiq.ExactComputer` evaluates all 256 subsets exactly:
 
-   # x_context, y_context: 2,000 training houses; x_test: the test houses (for the mean prediction)
-   model = TabPFNRegressor.create_default_for_version(
-       ModelVersion.V2,
-       n_estimators=1,
-       inference_config={"FEATURE_SHIFT_METHOD": None, "FINGERPRINT_FEATURE": False},
-       random_state=0,
-       ignore_pretraining_limits=True,  # a context of more than 1,000 houses on a CPU
-   ).fit(x_context, y_context)
-   game = shapiq.TabPFNImputer(
-       model, x_context, y_context, x_test=x_test, predict_function=lambda model, x: model.predict(x)
-   ).fit(house)
-   full = shapiq.ExactComputer(game)("Moebius")  # the full decomposition, from all 256 subsets
+      .. code-block:: python
 
-**Describing images.** For a black box, :class:`~shapiq.approximator.ProxySHAP` explains a
-proxy of the model instead. Without its residual adjustment, the explanation is the proxy's full
-decomposition, which shapiq's :class:`~shapiq.tree.InterventionalTreeSHAPIQ` reads off its trees
-exactly, as ProxySHAP does, and every order of FSII follows from it:
+         from tabpfn import TabPFNRegressor
+         from tabpfn.constants import ModelVersion
 
-.. code-block:: python
+         import shapiq
 
-   import numpy as np
-   from xgboost import XGBRegressor
+         # x_context, y_context: 2,000 training houses; x_test: test houses (for the mean prediction)
+         model = TabPFNRegressor.create_default_for_version(
+             ModelVersion.V2,
+             n_estimators=1,
+             inference_config={"FEATURE_SHIFT_METHOD": None, "FINGERPRINT_FEATURE": False},
+             random_state=0,
+             ignore_pretraining_limits=True,  # a context of more than 1,000 houses on a CPU
+         ).fit(x_context, y_context)
+         game = shapiq.TabPFNImputer(
+             model, x_context, y_context, x_test=x_test, predict_function=lambda m, x: m.predict(x)
+         ).fit(house)
+         full = shapiq.ExactComputer(game)("Moebius")  # exact full decomposition from all 256 subsets
 
-   import shapiq
-   from shapiq.tree import InterventionalTreeSHAPIQ
+   .. tab-item:: Images
 
-   # game: the FIxLIP demo's game of SigLIP 2, the elephant and its caption (74 players)
-   n = game.n_players
-   # the coalitions' sizes as the Shapley values weigh them: 1 / (s (n - s)), but not 0 and n
-   sizes = np.arange(n + 1)
-   weights = np.where((sizes > 0) & (sizes < n), 1 / np.maximum(sizes * (n - sizes), 1), 0)
-   approximator = shapiq.approximator.ProxySHAP(
-       n=n,
-       index="FSII",
-       sampling_weights=weights,
-       # trees of up to 64 leaves, which may grow 10 deep
-       proxy_model=XGBRegressor(
-           n_estimators=1000,
-           max_depth=10,
-           grow_policy="lossguide",
-           max_leaves=64,
-           learning_rate=0.05,
-           reg_lambda=5.0,
-       ),
-       adjustment=False,
-   )
-   approximator.approximate(budget=10_000, game=game)  # draws the coalitions, fits the proxy
-   # the proxy's full decomposition: a path of its trees splits on at most 10 players
-   explainer = InterventionalTreeSHAPIQ(
-       approximator.proxy_model, data=np.zeros((1, n)), index="Moebius", max_order=10
-   )
-   full = explainer.explain_function(np.ones((1, n)))
+      For large black-box models such as SigLIP 2 (74 players),
+      :class:`~shapiq.approximator.ProxySHAP` :cite:p:`Thies.2026` fits an XGBoost proxy to 10,000
+      sampled subsets; without residual adjustment, :class:`~shapiq.tree.InterventionalTreeSHAPIQ`
+      reads the proxy's full decomposition directly off its trees:
 
-Run It Again
-~~~~~~~~~~~~
+      .. code-block:: python
 
-The scripts that computed the figure's data are in
-`docs/source/demos/orders/compute <https://github.com/mmschlk/shapiq/tree/main/docs/source/demos/orders/compute>`__,
-with a README on how to run them:
+         import numpy as np
+         from xgboost import XGBRegressor
 
-.. code-block:: bash
+         import shapiq
+         from shapiq.tree import InterventionalTreeSHAPIQ
 
-   python molecule.py  # trains the GCN and explains the molecule at every order
-   python housing.py   # trains the XGBoost model and explains the houses at every order
-   python house_tabpfn.py  # explains the house with TabPFN, from all 256 subsets of its features
-   python fixlip.py    # evaluates SigLIP 2 on 10,512 coalitions and explains it with ProxySHAP
-   python pack.py      # the figure's data, ../assets/data.js
+         # game: the FIxLIP demo's game of SigLIP 2, the elephant and its caption (74 players)
+         n = game.n_players
+         # coalition sizes weighted by the Shapley distribution: 1 / (s (n - s)), excluding 0 and n
+         sizes = np.arange(n + 1)
+         weights = np.where((sizes > 0) & (sizes < n), 1 / np.maximum(sizes * (n - sizes), 1), 0)
+
+         approximator = shapiq.approximator.ProxySHAP(
+             n=n,
+             index="FSII",
+             sampling_weights=weights,
+             # trees of up to 64 leaves, which may grow 10 deep
+             proxy_model=XGBRegressor(
+                 n_estimators=1000,
+                 max_depth=10,
+                 grow_policy="lossguide",
+                 max_leaves=64,
+                 learning_rate=0.05,
+                 reg_lambda=5.0,
+             ),
+             adjustment=False,
+         )
+         approximator.approximate(budget=10_000, game=game)
+
+         # read the proxy's exact full decomposition (tree paths split on at most 10 players)
+         explainer = InterventionalTreeSHAPIQ(
+             approximator.proxy_model, data=np.zeros((1, n)), index="Moebius", max_order=10
+         )
+         full = explainer.explain_function(np.ones((1, n)))
+
+
+Further Reading
+---------------
+
+The following pages provide additional background on Shapley interactions, vision–language
+explanations, and getting started with ``shapiq``.
+
+.. grid:: 1 1 3 3
+   :gutter: 3
+   :class-container: shapiq-cards
+
+   .. grid-item-card:: :octicon:`light-bulb` What Are Shapley Interactions?
+      :link: index
+      :link-type: doc
+      :class-card: shapiq-card
+
+      An intuitive introduction to feature interactions using California housing force plots.
+
+   .. grid-item-card:: :octicon:`image` FIxLIP Vision–Language Demo
+      :link: ../demos/fixlip/index
+      :link-type: doc
+      :class-card: shapiq-card
+
+      Detailed study of CLIP and SigLIP 2 image–text similarity using cross-modal interactions.
+
+   .. grid-item-card:: :octicon:`rocket` Quickstart Guide
+      :link: start
+      :link-type: doc
+      :class-card: shapiq-card
+
+      Compute Shapley values and interactions for your own models in a few lines of Python.
