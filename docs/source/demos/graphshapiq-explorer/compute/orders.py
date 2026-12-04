@@ -33,7 +33,10 @@ def by_size(values: dict) -> dict:
         part["positive" if v > 0 else "negative"] += float(v)
         part["count"] += 1
         part["largest"] = max(part["largest"], abs(float(v)))
-    return {s: {k: round(v, 4) if isinstance(v, float) else v for k, v in p.items()} for s, p in out.items()}
+    return {
+        s: {k: round(v, 4) if isinstance(v, float) else v for k, v in p.items()}
+        for s, p in out.items()
+    }
 
 
 def main() -> None:
@@ -61,7 +64,10 @@ def main() -> None:
         }
         print(
             f"{m['id']}/{t['id']}: difference {log_odds - empty:+.4f}; "
-            + "; ".join(f"size {s}: {p['positive']:+.2f} {p['negative']:+.2f} ({p['count']})" for s, p in sizes.items())
+            + "; ".join(
+                f"size {s}: {p['positive']:+.2f} {p['negative']:+.2f} ({p['count']})"
+                for s, p in sizes.items()
+            )
         )
     target = HERE / "parts" / "orders.json"
     target.write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")

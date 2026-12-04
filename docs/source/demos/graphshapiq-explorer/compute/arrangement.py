@@ -23,9 +23,8 @@ import json
 import warnings
 from pathlib import Path
 
-import numpy as np
-
 import gnn
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 TASK = "PAINS"
@@ -48,7 +47,12 @@ def orient(m: dict) -> dict:
     ring = m["rings"][0]
     xy -= xy[ring].mean(axis=0)
     oxygens = [k for k, a in enumerate(m["atoms"]) if a[0] == "O"]
-    carbon = [next(j for i, j in ((b[0], b[1]), (b[1], b[0])) if i == o) for o in oxygens for b in m["bonds"] if o in b[:2]]
+    carbon = [
+        next(j for i, j in ((b[0], b[1]), (b[1], b[0])) if i == o)
+        for o in oxygens
+        for b in m["bonds"]
+        if o in b[:2]
+    ]
     turn = np.deg2rad(FIRST) - np.arctan2(*xy[carbon[0]][::-1])
     rot = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
     xy = xy @ rot.T
@@ -58,7 +62,10 @@ def orient(m: dict) -> dict:
         axis = np.array([np.cos(np.deg2rad(FIRST)), np.sin(np.deg2rad(FIRST))])
         xy = 2 * (xy @ axis)[:, None] * axis[None] - xy
     xy *= [1, -1]  # back to the page's y axis
-    return {**m, "atoms": [[a[0], *np.round(xy[k], 3).tolist(), *a[3:]] for k, a in enumerate(m["atoms"])]}
+    return {
+        **m,
+        "atoms": [[a[0], *np.round(xy[k], 3).tolist(), *a[3:]] for k, a in enumerate(m["atoms"])],
+    }
 
 
 def main() -> None:
@@ -73,10 +80,16 @@ def main() -> None:
         empty = float(moebius.get((), 0.0))
         log_odds = gnn.GNN(t, m).predict()
         k2 = g("k-SII", 2).dict_values
-        terms = [[list(S), round(float(v), 4)] for S, v in sorted(k2.items(), key=lambda kv: (len(kv[0]), kv[0])) if S]
+        terms = [
+            [list(S), round(float(v), 4)]
+            for S, v in sorted(k2.items(), key=lambda kv: (len(kv[0]), kv[0]))
+            if S
+        ]
         oxygens = tuple(k for k, a in enumerate(m["atoms"]) if a[0] == "O")
         total = sum(v for S, v in k2.items() if S)
-        assert abs(total - (log_odds - empty)) < 1e-4, (mid, total, log_odds - empty)
+        if abs(total - (log_odds - empty)) >= 1e-4:
+            msg = f"{mid}: sum of 2-SII ({total}) does not match log_odds - empty ({log_odds - empty})"
+            raise AssertionError(msg)
         out.append(
             {
                 "id": mid,
@@ -100,7 +113,9 @@ def main() -> None:
             f"O-O {k2[oxygens]:+.4f}, sum of the 2-SII {total:+.4f}, budget {g.budget}"
         )
     target = HERE / "parts" / "arrangement.json"
-    target.write_text(json.dumps({"task": TASK, "molecules": out}, separators=(",", ":")), encoding="utf-8")
+    target.write_text(
+        json.dumps({"task": TASK, "molecules": out}, separators=(",", ":")), encoding="utf-8"
+    )
     print(f"wrote {target}")
 
 

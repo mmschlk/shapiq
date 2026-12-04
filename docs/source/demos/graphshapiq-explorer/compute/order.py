@@ -61,7 +61,9 @@ def main() -> None:
                 "orders": orders,
             }
             counts = ", ".join(f"{k}: {orders[str(k)]['count']:,}" for k in ORDERS)
-            print(f"{m['id']}/{t['id']}: log-odds {log_odds:+.4f} - empty {empty:+.4f} = {log_odds - empty:+.4f}; terms {counts}")
+            print(
+                f"{m['id']}/{t['id']}: log-odds {log_odds:+.4f} - empty {empty:+.4f} = {log_odds - empty:+.4f}; terms {counts}"
+            )
     target = HERE / "parts" / "order.json"
     target.write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
     print(f"wrote {target}")

@@ -22,9 +22,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import numpy as np
-
 import gnn
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "parts" / "pipeline.json"
@@ -58,7 +57,9 @@ def main() -> None:
             terms = net.atom_terms(x).astype(float)
             log_odds = float(net(x[None])[0])
             # the readout is linear: the terms and the bias are the log-odds (float32 rounding)
-            assert abs(terms.sum() + net.readout_b - log_odds) < 1e-4
+            if abs(terms.sum() + net.readout_b - log_odds) >= 1e-4:
+                msg = f"{m['id']}/{t['id']}: atom terms + bias do not match log-odds"
+                raise AssertionError(msg)
             out[f"{m['id']}/{t['id']}"] = {
                 "focus": k,
                 "x": r(x[k], 0),

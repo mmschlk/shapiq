@@ -28,9 +28,8 @@ import warnings
 from itertools import combinations
 from pathlib import Path
 
-import numpy as np
-
 import gnn
+import numpy as np
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "parts" / "nitro.json"

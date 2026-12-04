@@ -34,6 +34,7 @@ from pathlib import Path
 
 import numpy as np
 from gnn import GNN, HOPS, coalition_features, data, explain, mask_of, moebius_brute_force
+
 from shapiq.graph import GraphModel
 
 HERE = Path(__file__).resolve().parent
@@ -44,7 +45,9 @@ FLOOR = -17  # values below 10**FLOOR (and exact zeros) are counted apart
 
 def values64(gnn: GNN) -> np.ndarray:
     """Return the game on all 2^n maskings, with the GNN computed in float64."""
-    steps = [{**s, "w": s["w"].astype(np.float64), "b": s["b"].astype(np.float64)} for s in gnn.steps]
+    steps = [
+        {**s, "w": s["w"].astype(np.float64), "b": s["b"].astype(np.float64)} for s in gnn.steps
+    ]
     adjacency = gnn.adjacency.astype(np.float64)
     n = gnn.n
     out = np.empty(2**n)
@@ -121,7 +124,7 @@ def main() -> None:
     for m in data()["molecules"]:
         n = len(m["atoms"])
         inside = inside_mask(m)
-        sizes = np.array([bin(k).count("1") for k in range(2**n)], dtype=np.int64)
+        sizes = np.array([k.bit_count() for k in range(2**n)], dtype=np.int64)
         for t in data()["tasks"]:
             start = time.perf_counter()
             gnn = GNN(t, m)

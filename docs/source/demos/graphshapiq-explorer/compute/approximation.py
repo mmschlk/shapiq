@@ -47,6 +47,7 @@ from pathlib import Path
 
 import numpy as np
 from gnn import GNN, coalition_features, data, graph_game, molecule, task
+
 from shapiq import Game
 from shapiq.approximator import SHAPIQ, SVARMIQ, KernelSHAPIQ, PermutationSamplingSII
 from shapiq.game_theory.aggregation import aggregate_base_interaction
@@ -137,7 +138,9 @@ def case(m: dict, t: dict) -> dict:
             row, row_informed = [], []
             for seed in SEEDS:
                 if name in MONTE_CARLO:
-                    sii = cls(n=n, max_order=2, index="SII", random_state=seed).approximate(budget, game)
+                    sii = cls(n=n, max_order=2, index="SII", random_state=seed).approximate(
+                        budget, game
+                    )
                     row.append(mse(aggregate_base_interaction(sii, order=2)))
                     for s in outside:
                         sii[s] = 0.0
@@ -192,9 +195,14 @@ def main() -> None:
             )
             for k, budget in enumerate(c["budgets"]):
                 means = " ".join(f"{name} {np.mean(c[name][k]):.2e}" for name in METHODS)
-                print(f"  lambda {c['lambdas'][k]:2d} budget {budget:7,}: GraphSHAP-IQ {c['graphshapiq'][k]:.2e} {means}")
+                print(
+                    f"  lambda {c['lambdas'][k]:2d} budget {budget:7,}: GraphSHAP-IQ {c['graphshapiq'][k]:.2e} {means}"
+                )
             OUT.write_text(
-                json.dumps({"methods": list(METHODS), "seeds": len(SEEDS), "cases": cases}, separators=(",", ":")),
+                json.dumps(
+                    {"methods": list(METHODS), "seeds": len(SEEDS), "cases": cases},
+                    separators=(",", ":"),
+                ),
                 encoding="utf-8",
             )
     print(f"wrote {OUT} ({OUT.stat().st_size / 1024:.0f} KiB)")

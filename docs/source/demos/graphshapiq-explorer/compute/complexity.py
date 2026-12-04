@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 from gnn import data, explanation
+
 from shapiq import Game
 from shapiq.graph import GraphModel, GraphSHAPIQ
 
@@ -59,17 +60,42 @@ def main() -> None:
         if b[2] != explanation(m["id"], m["task"])["budget"]:
             msg = f"{m['id']}: 3 layers {b[2]}, data.js {explanation(m['id'], m['task'])['budget']}"
             raise ValueError(msg)
-        rows.append({"id": m["id"], "name": m["name"], "n": len(m["atoms"]), "explorer": True, "budgets": b, "largest": largest})
+        rows.append(
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "n": len(m["atoms"]),
+                "explorer": True,
+                "budgets": b,
+                "largest": largest,
+            }
+        )
     for m in exact_molecules():
         b, largest = budgets(m)
         if b != [m["budgets"][str(layers)] for layers in LAYERS]:
             msg = f"{m['id']}: {b}, graphshapiq-exact's data.js {m['budgets']}"
             raise ValueError(msg)
-        rows.append({"id": m["id"], "name": m["name"], "n": len(m["atoms"]), "explorer": False, "budgets": b, "largest": largest})
+        rows.append(
+            {
+                "id": m["id"],
+                "name": m["name"],
+                "n": len(m["atoms"]),
+                "explorer": False,
+                "budgets": b,
+                "largest": largest,
+            }
+        )
     rows.sort(key=lambda row: (row["n"], row["id"]))
     for row in rows:
-        print(f"{row['name']}: n={row['n']} 2^n={2 ** row['n']:,} |I| {row['budgets']} largest field {row['largest']}")
-    OUT.write_text(json.dumps({"layers": list(LAYERS), "molecules": rows}, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
+        print(
+            f"{row['name']}: n={row['n']} 2^n={2 ** row['n']:,} |I| {row['budgets']} largest field {row['largest']}"
+        )
+    OUT.write_text(
+        json.dumps(
+            {"layers": list(LAYERS), "molecules": rows}, separators=(",", ":"), ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
     print(f"wrote {OUT}")
 
 

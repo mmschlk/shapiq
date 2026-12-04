@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 from gnn import data, edge_index
+
 from shapiq import Game
 from shapiq.graph import GraphModel, GraphSHAPIQ
 
@@ -40,6 +41,7 @@ class _NeverEvaluated(Game):
     """A game for counting: GraphSHAP-IQ's budget does not evaluate it."""
 
     def value_function(self, coalitions: np.ndarray) -> np.ndarray:
+        del coalitions
         msg = "The budget must not evaluate the game."
         raise AssertionError(msg)
 
