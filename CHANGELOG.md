@@ -2,8 +2,6 @@
 
 ## Development
 
-- adds a GraphSHAP-IQ demo and write-up to the docs' Demos page, explaining GNNs on molecules (is it an indole, a PAINS, a mutagen?) with exact Shapley interactions: an explorer of seven molecules with their Shapley values, k-SII of orders 2 to 4, and Möbius interactions drawn as animated SI-graphs, plus an interactive *Build your own* molecule explained live in the browser with GraphSHAP-IQ, an interactive receptive-field figure, and step-by-step write-up figures. The scripts in `docs/source/demos/graphshapiq-common/compute` and `docs/source/demos/graphshapiq-explorer/compute` train the GNNs and compute the data. The `shapiq-demo` directive now loads libraries shared across demos via `assets/requires.txt`. [#668](https://github.com/mmschlk/shapiq/pull/668)
-
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
