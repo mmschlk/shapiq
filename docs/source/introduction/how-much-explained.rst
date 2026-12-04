@@ -76,7 +76,8 @@ Select any of the five examples below to inspect its model and player setup.
       features to zero while keeping its bonds. Because a two-layer GCN aggregates information at
       most two hops away, no interaction spans more than 10 atoms, and
       :class:`~shapiq.graph.GraphSHAPIQ` :cite:p:`Muschalik.2025` computes the exact full
-      decomposition in 7,693 model evaluations.
+      decomposition in 7,693 model evaluations (see the
+      :doc:`GraphSHAP-IQ demo <../demos/graphshapiq-explorer/index>` for more).
 
    .. container:: orders-setup-note orders-setup-house
 

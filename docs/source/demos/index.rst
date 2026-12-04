@@ -46,9 +46,11 @@ in the repository next to its page.
       interactions between image regions and words on five COCO photos, explained with FIxLIP and
       approximated with ProxySHAP.
 
-   .. grid-item-card:: GraphSHAP-IQ: which atoms act together?
+   .. grid-item-card:: GraphSHAP-IQ: Which Atoms Act Together?
+      :columns: 12 12 6 6
       :link: graphshapiq-explorer/index
       :link-type: doc
+      :class-card: shapiq-card shapiq-demo-card
       :img-top: /_static/images/hero_graphshapiq_explorer_demo.png
       :img-alt: The GraphSHAP-IQ explorer: 1,3-dinitrobenzene, each nitrogen joined to its oxygens by red bands, beside the strongest pairs of atoms.
 
