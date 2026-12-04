@@ -1194,7 +1194,9 @@ article[role="main"] section:has(> .graphshapiq-opening) > h1 > a.headerlink {
 
 @media (min-width: 40rem) {
   article[role="main"] section:has(> .graphshapiq-opening) > h1 {
-    font-size: min(1.9rem, calc((100vw - 2rem) / 24.8));
+    /* sized for the 56-character title with headroom for wider system fonts so CSS fits on one
+       line immediately without waiting for demo.js to shrink it after load */
+    font-size: min(1.68rem, calc((100vw - 2rem) / 28.5));
     white-space: nowrap;
   }
 }
@@ -1207,12 +1209,12 @@ article[role="main"] section:has(> .graphshapiq-opening) > h1 > a.headerlink {
   /* where the block starts until demo.js has measured it, so that the block does not change its
      height then: under the title, under the bar of the docs too where they show one (below 63em),
      and under a title of two lines (below 40rem) or three (on the narrowest phones) */
-  --gsq-opening-guess: 8.21rem;
+  --gsq-opening-guess: 8.0rem;
 }
 
 @media (max-width: 62.99em) {
   .graphshapiq-opening {
-    --gsq-opening-guess: 11.2rem;
+    --gsq-opening-guess: 11.0rem;
   }
 }
 
@@ -1228,8 +1230,11 @@ article[role="main"] section:has(> .graphshapiq-opening) > h1 > a.headerlink {
   }
 }
 
+/* Keep the top bar anchored under the heading (only margin-bottom: auto pushes the write-up link
+   to the bottom of the screen), so opening the info card expands purely downward without shifting
+   the molecules, switches, or "i" button upward. */
 .graphshapiq-opening > .graphshapiq-explorer-demo {
-  margin-top: auto;
+  margin-top: clamp(0.5rem, 2.5svh, 1.5rem);
   margin-bottom: auto;
 }
 

@@ -925,6 +925,68 @@ article[role="main"] section.graphshapiq-citation div[class*="highlight-"] {
   margin: 0 0 0.75rem;
 }
 
+/* -- the equations of the page ------------------------------------------------------------------------ */
+
+/* The number of an equation keeps its place at the right. On a small screen, a wide equation
+   scrolls in its own box next to it, and not under it (matching the FIxLIP demo page). */
+article[role="main"] div.math:has(> .eqno) {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+article[role="main"] div.math > span.eqno {
+  position: relative;
+  inset: auto;
+  flex: none;
+  transform: none;
+}
+
+article[role="main"] div.math > span.eqno > .headerlink {
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  margin: 0 0.15rem 0 0;
+  translate: 0 -50%;
+}
+
+article[role="main"] div.math > mjx-container {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0.25rem 0;
+  overflow: auto hidden;
+}
+
+/* -- the links of the page ----------------------------------------------------------------------------- */
+
+/* This stylesheet is loaded only by pages with these figures. Their links are underlined in amber,
+   and on hover the underline grows and the text casts a soft offset shadow in amber, matching the
+   FIxLIP demo page. */
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference,
+.gsq :is(a, .gsq-link) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(1.5px, 0.09em);
+  text-underline-offset: 0.18em;
+  transition:
+    text-decoration-thickness var(--shapiq-duration) var(--shapiq-ease),
+    text-shadow var(--shapiq-duration) var(--shapiq-ease);
+}
+
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference:hover,
+.gsq :is(a, .gsq-link):hover {
+  color: inherit;
+  text-decoration-color: var(--shapiq-amber);
+  text-decoration-thickness: max(2.5px, 0.16em);
+  text-shadow: 0.06em 0.06em 0.03em var(--shapiq-amber);
+}
+
+article[role="main"] :is(p, li, td, figcaption, caption) a.reference code {
+  color: inherit;
+}
+
 /* -- on paper ------------------------------------------------------------------------------------------ */
 
 @media print {
