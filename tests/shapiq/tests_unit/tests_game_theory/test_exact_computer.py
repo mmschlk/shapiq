@@ -11,6 +11,36 @@ from shapiq.game_theory.moebius_converter import MoebiusConverter
 from shapiq_games.synthetic.soum import SOUM
 
 
+@pytest.mark.parametrize("index", ["Moebius", "Co-Moebius"])
+@pytest.mark.parametrize("order", [0, 1, 2, 4])
+def test_exact_moebius_transforms_at_requested_order(index, order):
+    """Match the analytical transforms of a game with interactions of different orders."""
+    coefficients = {(): 3.0, (0,): 2.0, (1, 2): -1.5, (0, 2, 3): 4.0, (0, 1, 2, 3): -8.0}
+
+    def game(coalitions):
+        return sum(
+            value * coalitions[:, players].all(axis=1) for players, value in coefficients.items()
+        )
+
+    exact = ExactComputer(game, n_players=4)
+    result = exact(index, order)
+    expected = {}
+    for subset in powerset(range(4), max_size=order):
+        if index == "Co-Moebius" and subset:
+            expected[subset] = sum(
+                value for players, value in coefficients.items() if set(subset) <= set(players)
+            )
+        else:
+            expected[subset] = coefficients.get(subset, 0.0)
+
+    assert result.max_order == order
+    assert result.baseline_value == coefficients[()]
+    assert list(result.interaction_lookup) == list(expected)
+    np.testing.assert_allclose(result.values, list(expected.values()))
+    np.testing.assert_allclose(exact.base_interaction(index, order).values, result.values)
+    assert exact.moebius_transform.max_order == 4
+
+
 def test_exact_computer_on_soum():
     """Tests the ExactComputer on the SOUM game."""
     for seed in range(10):
