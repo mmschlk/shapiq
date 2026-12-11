@@ -2,6 +2,8 @@
 
 ## Development
 
+- speeds up exact Moebius and Co-Moebius transforms using subset differences. Explicit Moebius orders now limit the returned interactions. [#451](https://github.com/mmschlk/shapiq/issues/451)
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
