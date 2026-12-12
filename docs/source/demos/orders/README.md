@@ -30,7 +30,7 @@ self-contained script fills every container on a page.
 | `compute/` | The scripts that computed the data, and `compute/README.md` on how to run them. They are run by hand, not by the docs build. |
 | `../index.rst` | The Demos gallery: one card per demo. This demo's card shows `/_static/images/hero_orders_demo.png` and opens the guide below. |
 | `../../index.rst` | The landing page, which embeds the full demo. |
-| `../../introduction/how-much-explained.rst` | The guide, and the demo's page: it builds the figure up step by step (five demos, one per `:step:`, the last one all of it), and after a line, "Further Information": how the fit is measured, the examples, how they were computed, and how to run it again. |
+| `../../introduction/how-much-explained.rst` | The guide, and the demo's page: opens with the full demo (`:step: full`), then walks through it step by step (five demos, one per `:step:`), highlights what the five examples reveal, and finishes with how faithfulness is measured and how each example was computed with `shapiq`. |
 | `../../_static/images/hero_orders.png` | The static figure. It is shown without JavaScript, and when the demo cannot start. |
 | `../../_static/images/hero_orders_demo.png` | The gallery card's image: a screenshot of the wide-screen layout, 1952 x 1252, the same size as the FIxLIP card's. |
 | `../../_ext/shapiq_demos.py` | The Sphinx extension behind `.. shapiq-demo::`. It is shared by all demos (see `../README.md`). |

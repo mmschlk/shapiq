@@ -79,10 +79,10 @@ interaction explains more of the model, up to the full decomposition, which is t
 
 .. container:: orders-demo-caption-text
 
-   One prediction, explained at every order of interaction, and how much of the model each order
-   explains. Point at a layer, then at a number on its card: a player or an interaction picked
-   by hand, with its values and, where there is one, what they show.
-   :doc:`Step by step, and how it was computed <introduction/how-much-explained>`.
+   One prediction, explained at every order of interaction, alongside how faithfully each order
+   captures the model (:math:`R^2`). Hover a layer, then hover any numbered badge on its card to
+   see what that player or interaction adds.
+   :doc:`Step-by-step guide <introduction/how-much-explained>`.
 
 
 Install
