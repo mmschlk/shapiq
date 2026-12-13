@@ -1,0 +1,149 @@
+"""Model-agnostic remove-and-contextualize imputation."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Self
+
+import numpy as np
+
+from shapiq.typing import SklearnLikeModel
+
+from .base import Imputer
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
+    """Explain refittable tabular models using Remove-and-Contextualize.
+
+    Each nonempty proper coalition is evaluated by fitting a fresh estimator on the
+    corresponding training columns. The grand coalition uses a separate, fully fitted
+    reference estimator. This avoids changing the state of an already-fitted model or
+    carrying state from one coalition into another. These are retraining-based values,
+    not conditional or causal expectations for a fixed fitted model.
+
+    The factory must return a fresh estimator each time. For reproducible explanations,
+    configure deterministic seeds in the factory. Refitting can be expensive; use a
+    suitable coalition budget. No model-specific package is required by this imputer.
+
+    Example:
+        >>> from sklearn.linear_model import LinearRegression
+        >>> data = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
+        >>> labels = 2 * data[:, 0] + 3 * data[:, 1]
+        >>> imputer = ContextualImputer(LinearRegression, data, labels, empty_prediction=0.0)
+        >>> imputer.fit(np.array([2, 4]))  # doctest: +ELLIPSIS
+        ContextualImputer(...)
+        >>> np.round(imputer(np.array([[True, False], [True, True]])), 8).tolist()
+        [4.0, 16.0]
+
+    """
+
+    def __init__(
+        self,
+        model_factory: Callable[[], TModel],
+        x_train: np.ndarray,
+        y_train: np.ndarray,
+        *,
+        x_test: np.ndarray | None = None,
+        empty_prediction: float | None = None,
+        predict_function: Callable[[TModel, np.ndarray], np.ndarray] | None = None,
+        verbose: bool = False,
+    ) -> None:
+        """Initialize an independent reference estimator and the empty coalition value.
+
+        Args:
+            model_factory: Callable returning a new estimator with fit and predict methods.
+            x_train: Nonempty two-dimensional training data.
+            y_train: One-dimensional training labels, aligned with x_train.
+            x_test: Nonempty reference data for estimating the empty coalition value.
+            empty_prediction: Explicit baseline, overriding x_test if provided.
+            predict_function: Optional scalar-output callback accepting (model, data).
+                Defaults to model.predict. For classifiers, supply a callback selecting
+                the desired class probability or score rather than a hard class label.
+            verbose: Whether to show progress during game evaluation.
+
+        """
+        x_train = np.asarray(x_train)
+        y_train = np.asarray(y_train)
+        if x_train.ndim != 2 or not all(x_train.shape):
+            msg = "x_train must be a nonempty two-dimensional array."
+            raise ValueError(msg)
+        if y_train.ndim != 1 or len(y_train) != len(x_train):
+            msg = "y_train must be a vector with one label per training row."
+            raise ValueError(msg)
+        if empty_prediction is None:
+            if x_test is None:
+                msg = "Provide x_test or an explicit empty_prediction."
+                raise ValueError(msg)
+            x_test = np.asarray(x_test)
+            if x_test.ndim != 2 or not len(x_test) or x_test.shape[1] != x_train.shape[1]:
+                msg = "x_test must be nonempty and have the same columns as x_train."
+                raise ValueError(msg)
+        elif not np.isfinite(empty_prediction):
+            msg = "empty_prediction must be finite."
+            raise ValueError(msg)
+
+        self.x_train = x_train.copy()
+        self.y_train = y_train.copy()
+        self.model_factory = model_factory
+        self._context_predict_function = predict_function
+        model = model_factory()
+        model.fit(self.x_train.copy(), self.y_train.copy())
+        super().__init__(
+            model=model,
+            data=self.x_train,
+            sample_size=None,
+            verbose=verbose,
+            predict_function=self._predict_model,
+        )
+        if empty_prediction is None:
+            assert x_test is not None
+            empty_prediction = float(np.mean(self.predict(x_test)))
+        self.empty_prediction = float(empty_prediction)
+
+    def _predict_model(self, model: TModel, x: np.ndarray) -> np.ndarray:
+        callback = self._context_predict_function
+        predictions = model.predict(x) if callback is None else callback(model, x)
+        values = np.asarray(predictions, dtype=float)
+        if values.shape != (len(x),) or not np.all(np.isfinite(values)):
+            msg = "The prediction function must return one finite scalar per row."
+            raise ValueError(msg)
+        return values
+
+    def fit(self, x: np.ndarray) -> Self:
+        """Set a single explanation point without fitting any estimators."""
+        x = np.asarray(x)
+        if x.shape not in ((self.n_features,), (1, self.n_features)):
+            msg = "x must contain exactly one row with the training feature count."
+            raise ValueError(msg)
+        super().fit(x)
+        return self
+
+    def value_function(self, coalitions: np.ndarray) -> np.ndarray:
+        """Evaluate feature subsets with separate contextual fits.
+
+        Args:
+            coalitions: Boolean matrix of shape (n_coalitions, n_features).
+
+        Returns:
+            One scalar game value per coalition, in input order.
+
+        """
+        output = np.full(len(coalitions), self.empty_prediction, dtype=float)
+        if not np.any(coalitions):
+            return output
+        x = self.x
+        for i, coalition in enumerate(coalitions):
+            if not np.any(coalition):
+                continue
+            if np.all(coalition):
+                output[i] = self.predict(x)[0]
+                continue
+            model = self.model_factory()
+            if model is self.model:
+                msg = "model_factory must return a fresh estimator on every call."
+                raise ValueError(msg)
+            model.fit(self.x_train[:, coalition], self.y_train.copy())
+            output[i] = self._predict_model(model, x[:, coalition])[0]
+        return output

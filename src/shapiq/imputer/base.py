@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from shapiq.explainer import utils
 from shapiq.game import Game
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Imputer[TModel](Game):
@@ -39,6 +43,7 @@ class Imputer[TModel](Game):
         categorical_features: list[int] | None = None,
         random_state: int | None = None,
         verbose: bool = False,
+        predict_function: Callable[[TModel, np.ndarray], np.ndarray] | None = None,
     ) -> None:
         """Initializes the base imputer.
 
@@ -64,8 +69,13 @@ class Imputer[TModel](Game):
                 evaluation. Note that this can slow down the imputation process. Defaults to
                 ``False``.
 
+            predict_function: Optional explicit prediction callback accepting the model and data.
+                If provided, it takes precedence over model-based prediction discovery.
+
         """
-        if callable(model):
+        if predict_function is not None:
+            self._predict_function = predict_function
+        elif callable(model):
             if not hasattr(model, "_predict_function"):
                 self._predict_function = utils.predict_callable
         # shapiq.Explainer adds a _shapiq_predict_function to the model to make it callable
