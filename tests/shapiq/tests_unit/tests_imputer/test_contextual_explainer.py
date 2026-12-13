@@ -16,6 +16,6 @@ def test_contextual_imputer_exact_shapley_values():
     explainer = TabularExplainer(
         imputer.model, data, imputer=imputer, approximator="exact", index="SV"
     )
-    values = explainer.explain(np.array([2, 4]))
+    values = explainer.explain(np.array([2, 4]), budget=4)
     np.testing.assert_allclose([values[(0,)], values[(1,)]], [4, 12], atol=1e-10)
     np.testing.assert_allclose(values.baseline_value, 0, atol=1e-10)
