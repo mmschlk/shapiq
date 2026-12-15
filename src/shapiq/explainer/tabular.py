@@ -67,14 +67,16 @@ class TabularExplainer(Explainer):
 
             class_index: The class index of the model to explain. Defaults to ``None``, which will
                 set the class index to ``1`` per default for classification models and is ignored
-                for regression models.
+                for regression models. With a ContextualImputer, leave this unset and select the
+                scalar output in its prediction callback instead.
 
             imputer: Either an :class:`~shapiq.games.imputer.Imputer` as implemented in the
                 :mod:`~shapiq.games.imputer` module, or a literal string from
                 ``["marginal", "baseline", "conditional"]``. Defaults to ``"marginal"``, which
                 initializes the default
                 :class:`~shapiq.games.imputer.marginal_imputer.MarginalImputer` with its default
-                parameters or as provided in ``kwargs``.
+                parameters or as provided in ``kwargs``. For a ContextualImputer, pass its fitted
+                reference model as ``model``; its prediction callback defines the explained output.
 
             approximator: An :class:`~shapiq.approximator.Approximator` object to use for the
                 explainer or a literal string from
@@ -118,11 +120,34 @@ class TabularExplainer(Explainer):
             TabPFNImputer,
         )
 
+        if isinstance(imputer, ContextualImputer):
+            if model is not imputer.model:
+                msg = "For ContextualImputer, model must be imputer.model."
+                raise ValueError(msg)
+            if data.ndim != 2 or data.shape[1] != imputer.n_features:
+                msg = "Background data must have the same feature count as ContextualImputer."
+                raise ValueError(msg)
+            if class_index is not None:
+                msg = "Select the output via ContextualImputer.predict_function, not class_index."
+                raise ValueError(msg)
+
         super().__init__(model, data, class_index, index=index, max_order=max_order)
+
+        if isinstance(imputer, ContextualImputer):
+            contextual_imputer = imputer
+
+            def predict_contextual(_model: Model, x: np.ndarray) -> np.ndarray:
+                return contextual_imputer.predict(x)
+
+            self._shapiq_predict_function = predict_contextual
 
         # get class for self
         class_name = self.__class__.__name__
-        if self._model_type == "tabpfn" and class_name == "TabularExplainer":
+        if (
+            self._model_type == "tabpfn"
+            and class_name == "TabularExplainer"
+            and not isinstance(imputer, ContextualImputer)
+        ):
             warn(
                 "You are using a TabPFN model with the ``shapiq.TabularExplainer`` directly. This "
                 "is not recommended as it uses missing value imputation and not contextualization. "
