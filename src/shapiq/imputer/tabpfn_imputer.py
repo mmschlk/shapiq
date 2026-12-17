@@ -1,7 +1,7 @@
 """TabPFNImputer module.
 
 This module contains the TabPFNImputer class, which incorporates the Remove-and-Contextualize
-paradigm of explaining the TabPFN model's predictions.
+paradigm for explaining predictions from TabPFN and other models that can be refit.
 """
 
 from __future__ import annotations
@@ -17,18 +17,15 @@ from .base import Imputer
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tabpfn import TabPFNClassifier, TabPFNRegressor
 
+class TabPFNImputer[TModel: SklearnLikeModel](Imputer[TModel]):
+    """Explain a model with the Remove-and-Contextualize paradigm.
 
-class TabPFNImputer(Imputer[SklearnLikeModel]):
-    """An Imputer for TabPFN using the Remove-and-Contextualize paradigm.
-
-    The remove-and-contextualize paradigm is a strategy to explain the predictions of a TabPFN
-    :cite:p:`Hollmann.2025` model which uses in-context learning for prediction. Instead of
-    imputing missing features, the TabPFNImputer removes feature columns missing in a coalition
-    from training data and re-"trains" re-contextualizes the model with the remaining features. The
-    model is then used to predict the data point which is also missing the features. This paradigm
-    is described in :cite:t:`Rundel.2024`.
+    The method was developed for TabPFN :cite:p:`Hollmann.2025` and is described in
+    :cite:t:`Rundel.2024`. For each coalition, the imputer removes absent columns from the
+    training data and fits the model on the remaining columns. It then predicts the explanation
+    point with the same columns. Other models can use the same method if they support fitting and
+    predicting on these subsets of features.
 
     Attributes:
         x_train: The training data to contextualize the model on.
@@ -39,29 +36,22 @@ class TabPFNImputer(Imputer[SklearnLikeModel]):
 
     def __init__(
         self,
-        model: TabPFNClassifier | TabPFNRegressor,
+        model: TModel,
         x_train: np.ndarray,
         y_train: np.ndarray,
         *,
         x_test: np.ndarray | None = None,
         empty_prediction: float | None = None,
         verbose: bool = False,
-        predict_function: Callable[[TabPFNClassifier | TabPFNRegressor, np.ndarray], np.ndarray]
-        | None = None,
+        predict_function: Callable[[TModel, np.ndarray], np.ndarray] | None = None,
     ) -> None:
-        """An Imputer for TabPFN using the Remove-and-Contextualize paradigm.
+        """Initialize an imputer that refits a model on subsets of features.
 
         Args:
-            model: The model to be explained as a callable function expecting data points as input
-                and returning 1-dimensional predictions.
-
-            x_train: The training data to "train" the model on. Note that the model is not actually
-                trained but the correct train data with the correct features per coalition are put
-                into TabPFN's context.
-
-            y_train: The training labels to "train" the model on. Note that the model is not trained
-                but the correct train data and labels are put into TabPFN's context.
-
+            model: A model that implements ``fit(X, y)`` and ``predict(X)``. The model must accept
+                reduced feature matrices during fitting and prediction.
+            x_train: The training data to fit or contextualize the model on for each coalition.
+            y_train: The training labels used for each coalition.
             x_test: The test data to evaluate the model's average (empty) prediction on. If no test
                 data is provided, the empty prediction must be given. Defaults to ``None``.
 
@@ -71,25 +61,24 @@ class TabPFNImputer(Imputer[SklearnLikeModel]):
 
             verbose: A flag to enable verbose output. Defaults to ``False``.
 
-            predict_function: A function to use for prediction. If the model is not instantiated via
-                a ``shapiq.Explainer`` object, this function must be provided. The function must
-                accept the model and the data point as input and return the model's predictions. If
-                the model is instantiated via a ``shapiq.Explainer`` object, this function is
-                automatically set to the model's prediction function. Defaults to ``None``.
+            predict_function: A function that accepts the model and a data matrix and returns one
+                scalar prediction per row. For regression, use
+                ``lambda model, data: model.predict(data)``. For classification, return one column
+                of ``model.predict_proba(data)``. The adapter installed by ``shapiq.Explainer``
+                takes precedence. Otherwise this argument is required.
 
         """
         self.x_train = x_train
         self.y_train = y_train
 
-        if not hasattr(model, "_shapiq_predict_function"):
-            if predict_function is None:
-                msg = (
-                    f"If the Imputer is not instantiated via a ``shapiq.Explainer`` object, you"
-                    f" must provide a ``predict_function`` (received"
-                    f" predict_function={predict_function})."
-                )
-                raise ValueError(msg)
-            model._shapiq_predict_function = predict_function  # type: ignore[union-attr]  # noqa: SLF001
+        predict_function = getattr(model, "_shapiq_predict_function", predict_function)
+        if predict_function is None:
+            msg = (
+                f"If the Imputer is not instantiated via a ``shapiq.Explainer`` object, you"
+                f" must provide a ``predict_function`` (received"
+                f" predict_function={predict_function})."
+            )
+            raise ValueError(msg)
 
         if x_test is None and empty_prediction is None:
             msg = "The empty prediction must be given if no test data is provided"
@@ -103,6 +92,7 @@ class TabPFNImputer(Imputer[SklearnLikeModel]):
             sample_size=None,
             random_state=None,
             verbose=verbose,
+            predict_function=predict_function,
         )
 
         if empty_prediction is None:
@@ -112,11 +102,7 @@ class TabPFNImputer(Imputer[SklearnLikeModel]):
         self.empty_prediction = empty_prediction
 
     def value_function(self, coalitions: np.ndarray) -> np.ndarray:
-        """The value function performs the remove-and-contextualize strategy for TabPFN.
-
-        The value function removes absent features from a coalition by "training" the model again
-        on the subset of features. The model is then used to predict the data point with the
-        missing features.
+        """Evaluate each coalition by refitting on the features it contains.
 
         Args:
             coalitions: A boolean array indicating which features are present (``True``) and which

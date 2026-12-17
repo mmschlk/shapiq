@@ -10,6 +10,40 @@ from shapiq.explainer.utils import get_predict_function_and_model_type
 from tests.shapiq.markers import skip_if_no_tabpfn
 
 
+class ContextualRegressor:
+    """A refittable model that cannot store an imputer's prediction adapter."""
+
+    __slots__ = ("context", "labels")
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> None:
+        self.context = x
+        self.labels = y
+
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        return x.sum(axis=1) + self.context.mean(axis=0).sum() + self.labels.mean()
+
+
+def test_remove_and_contextualize_with_slotted_model() -> None:
+    """Refit a non-TabPFN model with each coalition's available features."""
+    model = ContextualRegressor()
+    train = np.array([[0.0, 4.0], [2.0, 6.0]])
+    labels = np.array([2.0, 4.0])
+    test = np.array([[1.0, 3.0], [3.0, 5.0]])
+    point = np.array([3.0, 4.0])
+
+    imputer = TabPFNImputer(
+        model=model,
+        x_train=train,
+        y_train=labels,
+        x_test=test,
+        predict_function=ContextualRegressor.predict,
+    ).fit(point)
+    coalitions = np.array([[False, False], [True, False], [False, True], [True, True]])
+    np.testing.assert_allclose(imputer(coalitions), [15.0, 7.0, 12.0, 16.0])
+    np.testing.assert_array_equal(model.context, train)
+    np.testing.assert_array_equal(model.labels, labels)
+
+
 @skip_if_no_tabpfn
 @pytest.mark.external_libraries
 def test_tabpfn_imputer(tabpfn_classification_problem):
