@@ -30,6 +30,8 @@ __all__ = [
     "MetricName",
     "PlayerSizes",
     "PredictFunction",
+    "SampleLoss",
+    "SampleLossName",
     "Task",
     "Uncertainty",
 ]
@@ -51,6 +53,12 @@ type Loss = Callable[[np.ndarray, np.ndarray], float]
 
 type LossName = Literal["mse", "mae"]
 """The built-in losses of :class:`~shapiq_games.TabularGlobalExplanation`; lower is better."""
+
+type SampleLoss = Callable[[np.ndarray, np.ndarray], np.ndarray]
+"""Vectorized per-sample loss ``loss(y_obs, y_pred)`` matching ``y_pred``'s shape; lower is better."""
+
+type SampleLossName = Literal["mse", "mae", "cross_entropy"]
+"""The built-in per-sample losses of :class:`~shapiq_games.TabularGlobalRiskGame`; lower is better."""
 
 type ImputerName = Literal["marginal", "conditional", "baseline"]
 """How :class:`~shapiq_games.TabularLocalExplanation` removes features."""

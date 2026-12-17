@@ -40,7 +40,11 @@ from .causal import GlobalConfoundingXAI, LocalConfoundingXAI
 from .clustering import ClusterExplanation
 from .ensemble_selection import EnsembleSelection, RandomForestEnsembleSelection
 from .feature_selection import FeatureSelection
-from .global_xai import TabularGlobalExplanation
+from .global_xai import (
+    TabularGlobalExplanation,
+    TabularGlobalRiskGame,
+    TabularGlobalSensitivityGame,
+)
 from .graph import GraphGame
 from .kernel import ProductKernelGame
 from .language import SentimentAnalysis
@@ -80,6 +84,8 @@ __all__ = [
     "RandomForestEnsembleSelection",
     "SentimentAnalysis",
     "TabularGlobalExplanation",
+    "TabularGlobalRiskGame",
+    "TabularGlobalSensitivityGame",
     "TabularLocalExplanation",
     "TabularUncertaintyExplanation",
     "UnsupervisedData",
