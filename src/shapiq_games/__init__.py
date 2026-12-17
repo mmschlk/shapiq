@@ -29,6 +29,7 @@ Game families:
   :class:`ThresholdNNGame`, :class:`ProductKernelGame`, :class:`GraphGame` (whose players are
   the nodes of a graph)
 - machine learning games: :class:`TabularLocalExplanation`, :class:`TabularGlobalExplanation`,
+  :class:`TabularGlobalRiskGame`, :class:`TabularGlobalSensitivityGame`,
   :class:`FeatureSelection`, :class:`DataValuation`, :class:`DatasetValuation`,
   :class:`EnsembleSelection`, :class:`RandomForestEnsembleSelection`,
   :class:`TabularUncertaintyExplanation`, :class:`ClusterExplanation`, :class:`UnsupervisedData`,
@@ -40,7 +41,11 @@ from .causal import GlobalConfoundingXAI, LocalConfoundingXAI
 from .clustering import ClusterExplanation
 from .ensemble_selection import EnsembleSelection, RandomForestEnsembleSelection
 from .feature_selection import FeatureSelection
-from .global_xai import TabularGlobalExplanation
+from .global_xai import (
+    TabularGlobalExplanation,
+    TabularGlobalRiskGame,
+    TabularGlobalSensitivityGame,
+)
 from .graph import GraphGame
 from .kernel import ProductKernelGame
 from .language import SentimentAnalysis
@@ -80,6 +85,8 @@ __all__ = [
     "RandomForestEnsembleSelection",
     "SentimentAnalysis",
     "TabularGlobalExplanation",
+    "TabularGlobalRiskGame",
+    "TabularGlobalSensitivityGame",
     "TabularLocalExplanation",
     "TabularUncertaintyExplanation",
     "UnsupervisedData",

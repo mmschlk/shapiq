@@ -2,6 +2,10 @@
 
 ## Development
 
+### New Features
+
+- adds `TabularGlobalRiskGame` and `TabularGlobalSensitivityGame` to `shapiq_games`, implementing the global risk (negative expected loss against observed targets) and global sensitivity (variance of the restricted predictor) games from Fumagalli et al. (2025) with support for any `shapiq.Imputer`, vectorized per-sample losses, and optional `sample_weight`.
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)

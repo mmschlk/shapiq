@@ -113,6 +113,30 @@ GAMES: dict[str, tuple[Callable[[], Game], bool]] = {
         True,
     ),
     "global_xai": (lambda: sg.TabularGlobalExplanation(_tree_regressor(), _X_TEST), True),
+    "global_risk_marginal": (
+        lambda: sg.TabularGlobalRiskGame(
+            _tree_regressor(), _X_TEST, _Y_REG_TEST, n_samples=15, sample_size=20
+        ),
+        True,
+    ),
+    "global_risk_baseline": (
+        lambda: sg.TabularGlobalRiskGame(
+            _tree_regressor(), _X_TEST, _Y_REG_TEST, imputer="baseline", n_samples=15
+        ),
+        True,
+    ),
+    "global_sensitivity_marginal": (
+        lambda: sg.TabularGlobalSensitivityGame(
+            _tree_regressor(), _X_TEST, n_samples=15, sample_size=20
+        ),
+        True,
+    ),
+    "global_sensitivity_baseline": (
+        lambda: sg.TabularGlobalSensitivityGame(
+            _tree_regressor(), _X_TEST, imputer="baseline", n_samples=15
+        ),
+        True,
+    ),
     "feature_selection": (
         lambda: sg.FeatureSelection(
             DecisionTreeClassifier(max_depth=3, random_state=0),
@@ -330,6 +354,18 @@ NULL_PLAYER_GAMES: dict[str, Callable[[], Game]] = {
         _booster_without_feature_3(), _X_TRAIN, x=_X_TEST[0], imputer="baseline", baseline=np.nan
     ),
     "global_xai": lambda: sg.TabularGlobalExplanation(_tree_without_feature_3(), _X_TEST),
+    "global_risk_marginal": lambda: sg.TabularGlobalRiskGame(
+        _tree_without_feature_3(), _X_TEST, _Y_REG_TEST, n_samples=15, sample_size=20
+    ),
+    "global_risk_baseline": lambda: sg.TabularGlobalRiskGame(
+        _tree_without_feature_3(), _X_TEST, _Y_REG_TEST, imputer="baseline", n_samples=15
+    ),
+    "global_sensitivity_marginal": lambda: sg.TabularGlobalSensitivityGame(
+        _tree_without_feature_3(), _X_TEST, n_samples=15, sample_size=20
+    ),
+    "global_sensitivity_baseline": lambda: sg.TabularGlobalSensitivityGame(
+        _tree_without_feature_3(), _X_TEST, imputer="baseline", n_samples=15
+    ),
     "path_dependent_tree": lambda: sg.PathDependentTreeGame(_tree_without_feature_3(), _X_TEST[0]),
     "interventional_tree": lambda: sg.InterventionalTreeGame(
         _tree_without_feature_3(), _X_TRAIN[:20], _X_TEST[0]

@@ -15,6 +15,7 @@ from sklearn.metrics import accuracy_score, mean_absolute_error, mean_squared_er
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
+from shapiq.imputer import BaselineImputer, GaussianImputer, MarginalImputer
 from shapiq_games import (
     ClusterExplanation,
     DatasetValuation,
@@ -27,6 +28,8 @@ from shapiq_games import (
     RandomForestEnsembleSelection,
     SentimentAnalysis,
     TabularGlobalExplanation,
+    TabularGlobalRiskGame,
+    TabularGlobalSensitivityGame,
     TabularLocalExplanation,
     TabularUncertaintyExplanation,
     UnsupervisedData,
@@ -209,6 +212,223 @@ def test_tabular_global_explanation_explains_loss_reduction(data) -> None:
     single = game(np.eye(4, dtype=bool)) - game(game.empty_coalition)[0]
     assert single[3] == pytest.approx(0.0, abs=1e-12)
     assert single[0] > 0 and single[2] > 0
+
+
+def test_tabular_global_risk_game_computes_loss_reduction(data) -> None:
+    model = DecisionTreeRegressor(max_depth=4, random_state=0).fit(
+        data["x_train"], data["yr_train"]
+    )
+    game = TabularGlobalRiskGame(
+        model, data["x_test"], data["yr_test"], n_samples=None, sample_size=30, normalize=False
+    )
+    full_mse = float(np.mean((data["yr_test"] - model.predict(data["x_test"])) ** 2))
+    assert game(game.grand_coalition)[0] == pytest.approx(-full_mse)
+    assert game(game.empty_coalition)[0] < game(game.grand_coalition)[0]
+
+    centered = TabularGlobalRiskGame(
+        model, data["x_test"], data["yr_test"], n_samples=None, sample_size=30, normalize=True
+    )
+    assert centered(centered.empty_coalition)[0] == pytest.approx(0.0)
+    assert centered(centered.grand_coalition)[0] == pytest.approx(
+        game(game.grand_coalition)[0] - game(game.empty_coalition)[0]
+    )
+    # feature 3 is unused by the tree, so its marginal contribution is zero
+    assert 3 not in model.tree_.feature
+    single = centered(np.eye(4, dtype=bool))
+    assert single[3] == pytest.approx(0.0, abs=1e-12)
+    assert single[0] > 0 and single[2] > 0
+
+
+def test_tabular_global_risk_game_averages_before_loss() -> None:
+    # Verify E[l(y, E[f(x_S, X_{-S})])] rather than E[l(y, f(x_S, X_{-S}))]
+    x = np.array([[0.0, 0.0], [0.0, 2.0]])
+    y = np.array([1.0, 1.0])
+
+    def model(arr: np.ndarray) -> np.ndarray:
+        return arr[:, 1]  # depends only on feature 1; mean over background is 1.0
+
+    imputer = MarginalImputer(model=model, data=x, sample_size=2, random_state=0, normalize=False)
+    game = TabularGlobalRiskGame(
+        None, x, y, imputer=imputer, loss="mse", n_samples=None, normalize=False
+    )
+    # For empty coalition, f_empty(x) = mean([0.0, 2.0]) = 1.0 == y -> MSE is 0.0
+    # (outer expectation would give mean([(1-0)^2, (1-2)^2]) = 1.0 != 0.0)
+    assert game(game.empty_coalition)[0] == pytest.approx(0.0)
+
+
+def test_tabular_global_risk_game_accepts_any_imputer_and_sample_weight(data) -> None:
+    model = DecisionTreeRegressor(max_depth=3, random_state=0).fit(
+        data["x_train"], data["yr_train"]
+    )
+    x_eval = data["x_test"][:20]
+    y_eval = data["yr_test"][:20]
+
+    # Custom pre-built BaselineImputer with separate background data (x_train)
+    baseline_imp = BaselineImputer(model=model.predict, data=data["x_train"], normalize=False)
+    game_from_imp = TabularGlobalRiskGame(
+        None, x_eval, y_eval, imputer=baseline_imp, loss="mae", n_samples=None, normalize=False
+    )
+    expected_full_mae = float(np.mean(np.abs(y_eval - model.predict(x_eval))))
+    assert game_from_imp(game_from_imp.grand_coalition)[0] == pytest.approx(-expected_full_mae)
+
+    # Pre-built GaussianImputer (non-batch-safe)
+    gauss_imp = GaussianImputer(
+        model=model.predict, data=data["x_train"][:30], sample_size=10, random_state=0
+    )
+    game_gauss = TabularGlobalRiskGame(
+        None, x_eval[:5], y_eval[:5], imputer=gauss_imp, n_samples=None, normalize=True
+    )
+    assert game_gauss(game_gauss.empty_coalition)[0] == pytest.approx(0.0)
+
+    # Sample weights concentrated on a single row match evaluating that row alone
+    weights = np.zeros(len(x_eval))
+    weights[3] = 5.0
+    game_weighted = TabularGlobalRiskGame(
+        model,
+        x_eval,
+        y_eval,
+        imputer="baseline",
+        loss=lambda y_obs, y_pred: (y_obs - y_pred) ** 2,
+        sample_weight=weights,
+        n_samples=None,
+        normalize=False,
+    )
+    row3_sq_err = float((y_eval[3] - model.predict(x_eval[3:4])[0]) ** 2)
+    assert game_weighted(game_weighted.grand_coalition)[0] == pytest.approx(-row3_sq_err)
+
+
+def test_tabular_global_risk_game_rejects_scalar_or_invalid_loss(data) -> None:
+    model = DecisionTreeRegressor(max_depth=3, random_state=0).fit(
+        data["x_train"], data["yr_train"]
+    )
+    x_eval = data["x_test"][:10]
+    y_eval = data["yr_test"][:10]
+
+    with pytest.raises(ValueError, match="Scalar-reducing losses"):
+        TabularGlobalRiskGame(
+            model,
+            x_eval,
+            y_eval,
+            imputer="baseline",
+            loss=lambda y_obs, y_pred: float(np.mean((y_obs - y_pred) ** 2)),
+            n_samples=None,
+        )
+
+    with pytest.raises(ValueError, match="shape matching y_pred"):
+        TabularGlobalRiskGame(
+            model,
+            x_eval,
+            y_eval,
+            imputer="baseline",
+            loss=lambda y_obs, y_pred: np.mean((y_obs - y_pred) ** 2, axis=1),
+            n_samples=None,
+        )
+
+    with pytest.raises(ValueError, match="non-negative"):
+        TabularGlobalRiskGame(
+            model,
+            x_eval,
+            y_eval,
+            imputer="baseline",
+            sample_weight=-np.ones(len(x_eval)),
+            n_samples=None,
+        )
+
+
+def test_tabular_global_sensitivity_game_variance_and_anova() -> None:
+    # For an additive model f(x) = 2*x0 - 3*x1 + 0*x2 on a product grid (independent features),
+    # Var[f_S(X_S)] = sum_{j in S} Var[g_j(X_j)]
+    grid = np.array([[a, b, c] for a in (-1.0, 1.0) for b in (-2.0, 2.0) for c in (-5.0, 5.0)])
+
+    def additive(arr: np.ndarray) -> np.ndarray:
+        return 2.0 * arr[:, 0] - 3.0 * arr[:, 1]
+
+    imputer = MarginalImputer(
+        model=additive, data=grid, sample_size=len(grid), random_state=0, normalize=False
+    )
+    game = TabularGlobalSensitivityGame(
+        None, grid, imputer=imputer, n_samples=None, normalize=False
+    )
+    assert game(game.empty_coalition)[0] == pytest.approx(0.0)
+    assert game(game.grand_coalition)[0] == pytest.approx(float(np.var(additive(grid))))
+
+    singletons = game(np.eye(3, dtype=bool))
+    assert singletons[0] == pytest.approx(float(np.var(2.0 * grid[:, 0])))  # 4.0
+    assert singletons[1] == pytest.approx(float(np.var(-3.0 * grid[:, 1])))  # 36.0
+    assert singletons[2] == pytest.approx(0.0, abs=1e-12)
+
+    shapley = game.exact_values(index="SV", order=1)
+    assert shapley[(0,)] == pytest.approx(4.0)
+    assert shapley[(1,)] == pytest.approx(36.0)
+    assert shapley[(2,)] == pytest.approx(0.0, abs=1e-12)
+
+
+def test_tabular_global_sensitivity_game_sample_weight() -> None:
+    x = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0]])
+    weights = np.array([1.0, 0.0, 3.0])
+
+    def model(arr: np.ndarray) -> np.ndarray:
+        return arr[:, 0]
+
+    game = TabularGlobalSensitivityGame(
+        model, x, imputer="baseline", sample_weight=weights, n_samples=None, normalize=False
+    )
+    w = weights / weights.sum()
+    preds = model(x)
+    expected_var = float(np.sum(w * (preds - np.sum(w * preds)) ** 2))
+    assert game(game.grand_coalition)[0] == pytest.approx(expected_var)
+    assert game(game.empty_coalition)[0] == pytest.approx(0.0)
+
+
+def test_tabular_global_risk_game_cross_entropy_and_validation(data) -> None:
+    clf = DecisionTreeClassifier(max_depth=3, random_state=0).fit(data["x_train"], data["yc_train"])
+    x_eval = data["x_test"][:20]
+    y_eval = data["yc_test"][:20]
+    game = TabularGlobalRiskGame(
+        clf,
+        x_eval,
+        y_eval,
+        imputer="baseline",
+        loss="cross_entropy",
+        n_samples=None,
+        normalize=False,
+    )
+    probs = np.clip(clf.predict_proba(x_eval)[:, 1], 1e-15, 1.0 - 1e-15)
+    expected_bce = -float(np.mean(y_eval * np.log(probs) + (1.0 - y_eval) * np.log(1.0 - probs)))
+    assert game(game.grand_coalition)[0] == pytest.approx(-expected_bce)
+
+    reg = DecisionTreeRegressor(max_depth=3, random_state=0).fit(data["x_train"], data["yr_train"])
+    yr_eval = data["yr_test"][:10]
+    x_small = x_eval[:10]
+
+    with pytest.raises(ValueError, match="baseline applies"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="marginal", baseline=0.0)
+    with pytest.raises(ValueError, match="non-empty 2D"):
+        TabularGlobalSensitivityGame(reg, x_small[0])
+    with pytest.raises(ValueError, match="length matching data"):
+        TabularGlobalRiskGame(reg, x_small, yr_eval[:5], imputer="baseline")
+    with pytest.raises(ValueError, match="sample_weight must be a 1D"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="baseline", sample_weight=np.ones(5))
+    with pytest.raises(ValueError, match="strictly positive sum"):
+        TabularGlobalSensitivityGame(
+            reg, x_small, imputer="baseline", sample_weight=np.zeros(len(x_small))
+        )
+    with pytest.raises(ValueError, match="n_samples must be"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="baseline", n_samples=0)
+    with pytest.raises(ValueError, match="Unknown loss"):
+        TabularGlobalRiskGame(reg, x_small, yr_eval, imputer="baseline", loss="unknown")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="model must be provided"):
+        TabularGlobalSensitivityGame(None, x_small, imputer="baseline")
+    with pytest.raises(ValueError, match="draws random samples"):
+        unseeded = MarginalImputer(model=reg.predict, data=x_small, random_state=None)
+        TabularGlobalSensitivityGame(None, x_small, imputer=unseeded)
+    with pytest.raises(ValueError, match="Imputer expects"):
+        wrong_dim = BaselineImputer(model=lambda a: a[:, 0], data=x_small[:, :2])
+        TabularGlobalSensitivityGame(None, x_small, imputer=wrong_dim)
+    with pytest.raises(ValueError, match="Failed to evaluate loss"):
+        TabularGlobalRiskGame(
+            reg, x_small, yr_eval, imputer="baseline", loss=mean_squared_error, n_samples=None
+        )
 
 
 def test_feature_selection_empty_and_full_coalition(data) -> None:
