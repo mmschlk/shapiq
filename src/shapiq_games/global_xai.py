@@ -313,8 +313,8 @@ class TabularGlobalRiskGame(_TabularGlobalImputerGame):
     When ``normalize=True`` (default), the game is centered by :math:`v(\emptyset)`, so
     :math:`v(S) - v(\emptyset)` is the expected loss reduction (difference between losses)
     achieved by knowing the features in :math:`S` (higher is better). Decomposing this game with
-    Shapley values yields SAGE; higher-order indices yield global risk interactions (Fumagalli
-    et al., 2024).
+    Shapley values yields SAGE; higher-order indices yield global risk interactions
+    :cite:p:`Fumagalli.2025`.
 
     Any :class:`~shapiq.imputer.base.Imputer` can be passed via ``imputer``, or one of the
     built-in shorthand names ``"marginal"``, ``"conditional"``, or ``"baseline"``. The loss must
@@ -472,7 +472,7 @@ class TabularGlobalSensitivityGame(_TabularGlobalImputerGame):
         \qquad \mu_S = \sum_{i=1}^{n} w_i \, f_S(x^{(i)}_S)
 
     This connects cooperative game theory with functional ANOVA and Sobol sensitivity analysis
-    (Fumagalli et al., 2024): for independent features, the Möbius transform recovers the
+    :cite:p:`Fumagalli.2025`: for independent features, the Möbius transform recovers the
     functional ANOVA variance components, and Shapley values yield Shapley Effects.
 
     Attributes:

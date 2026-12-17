@@ -380,6 +380,57 @@ def test_tabular_global_sensitivity_game_sample_weight() -> None:
     assert game(game.empty_coalition)[0] == pytest.approx(0.0)
 
 
+def test_tabular_global_risk_game_cross_entropy_and_validation(data) -> None:
+    clf = DecisionTreeClassifier(max_depth=3, random_state=0).fit(data["x_train"], data["yc_train"])
+    x_eval = data["x_test"][:20]
+    y_eval = data["yc_test"][:20]
+    game = TabularGlobalRiskGame(
+        clf,
+        x_eval,
+        y_eval,
+        imputer="baseline",
+        loss="cross_entropy",
+        n_samples=None,
+        normalize=False,
+    )
+    probs = np.clip(clf.predict_proba(x_eval)[:, 1], 1e-15, 1.0 - 1e-15)
+    expected_bce = -float(np.mean(y_eval * np.log(probs) + (1.0 - y_eval) * np.log(1.0 - probs)))
+    assert game(game.grand_coalition)[0] == pytest.approx(-expected_bce)
+
+    reg = DecisionTreeRegressor(max_depth=3, random_state=0).fit(data["x_train"], data["yr_train"])
+    yr_eval = data["yr_test"][:10]
+    x_small = x_eval[:10]
+
+    with pytest.raises(ValueError, match="baseline applies"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="marginal", baseline=0.0)
+    with pytest.raises(ValueError, match="non-empty 2D"):
+        TabularGlobalSensitivityGame(reg, x_small[0])
+    with pytest.raises(ValueError, match="length matching data"):
+        TabularGlobalRiskGame(reg, x_small, yr_eval[:5], imputer="baseline")
+    with pytest.raises(ValueError, match="sample_weight must be a 1D"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="baseline", sample_weight=np.ones(5))
+    with pytest.raises(ValueError, match="strictly positive sum"):
+        TabularGlobalSensitivityGame(
+            reg, x_small, imputer="baseline", sample_weight=np.zeros(len(x_small))
+        )
+    with pytest.raises(ValueError, match="n_samples must be"):
+        TabularGlobalSensitivityGame(reg, x_small, imputer="baseline", n_samples=0)
+    with pytest.raises(ValueError, match="Unknown loss"):
+        TabularGlobalRiskGame(reg, x_small, yr_eval, imputer="baseline", loss="unknown")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="model must be provided"):
+        TabularGlobalSensitivityGame(None, x_small, imputer="baseline")
+    with pytest.raises(ValueError, match="draws random samples"):
+        unseeded = MarginalImputer(model=reg.predict, data=x_small, random_state=None)
+        TabularGlobalSensitivityGame(None, x_small, imputer=unseeded)
+    with pytest.raises(ValueError, match="Imputer expects"):
+        wrong_dim = BaselineImputer(model=lambda a: a[:, 0], data=x_small[:, :2])
+        TabularGlobalSensitivityGame(None, x_small, imputer=wrong_dim)
+    with pytest.raises(ValueError, match="Failed to evaluate loss"):
+        TabularGlobalRiskGame(
+            reg, x_small, yr_eval, imputer="baseline", loss=mean_squared_error, n_samples=None
+        )
+
+
 def test_feature_selection_empty_and_full_coalition(data) -> None:
     model = DecisionTreeClassifier(max_depth=3, random_state=0)
     game = FeatureSelection(

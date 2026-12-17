@@ -29,6 +29,7 @@ Game families:
   :class:`ThresholdNNGame`, :class:`ProductKernelGame`, :class:`GraphGame` (whose players are
   the nodes of a graph)
 - machine learning games: :class:`TabularLocalExplanation`, :class:`TabularGlobalExplanation`,
+  :class:`TabularGlobalRiskGame`, :class:`TabularGlobalSensitivityGame`,
   :class:`FeatureSelection`, :class:`DataValuation`, :class:`DatasetValuation`,
   :class:`EnsembleSelection`, :class:`RandomForestEnsembleSelection`,
   :class:`TabularUncertaintyExplanation`, :class:`ClusterExplanation`, :class:`UnsupervisedData`,

@@ -114,6 +114,8 @@ Explanation Games
 
    TabularLocalExplanation
    TabularGlobalExplanation
+   TabularGlobalRiskGame
+   TabularGlobalSensitivityGame
    TabularUncertaintyExplanation
 
 .. _games-valuation:
