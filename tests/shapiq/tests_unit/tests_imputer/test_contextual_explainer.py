@@ -64,3 +64,28 @@ def test_contextual_explainer_rejects_mismatched_configuration(mismatch):
     messages = {"model": "imputer.model", "features": "feature count", "class_index": "class_index"}
     with pytest.raises(ValueError, match=messages[mismatch]):
         TabularExplainer(model, data, imputer=imputer, **kwargs)
+
+
+def test_contextual_callback_used_during_initial_validation():
+    """The estimator's default prediction entry point need not be usable."""
+    data = np.array([[-1, -1], [-1, 1], [1, -1], [1, 1]])
+    labels = 2 * data[:, 0] + 3 * data[:, 1]
+
+    class CallbackOnlyRegressor(LinearRegression):
+        def predict(self, X):
+            msg = "Use the explicit prediction callback."
+            raise RuntimeError(msg)
+
+    imputer = ContextualImputer(
+        CallbackOnlyRegressor,
+        data,
+        labels,
+        empty_prediction=0,
+        predict_function=LinearRegression.predict,
+    )
+    explainer = TabularExplainer(
+        imputer.model, data, imputer=imputer, approximator="exact", index="SV"
+    )
+    values = explainer.explain(np.array([2, 4]), budget=4)
+    np.testing.assert_allclose(explainer.predict(np.array([[2, 4]])), [16])
+    np.testing.assert_allclose([values[(0,)], values[(1,)]], [4, 12], atol=1e-10)

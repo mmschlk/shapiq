@@ -145,3 +145,85 @@ def test_invalid_prediction_callback(training_data, invalid_output):
             x_test=data,
             predict_function=lambda model, x: invalid_output,
         )
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_refit_invalidates_precomputed_values(training_data, partial):
+    """Stored predictions belong to the previous explanation point only."""
+    data, labels = training_data
+    imputer = ContextualImputer(LinearRegression, data, labels, empty_prediction=7.0)
+    imputer.fit(np.array([2, 4]))
+    assert imputer.grand_coalition_value == pytest.approx(16)
+    masks = np.array([[False, False], [True, False], [False, True], [True, True]])
+    imputer.precompute(masks[1:2] if partial else None)
+    assert imputer.precomputed
+    assert imputer.n_values_stored == (1 if partial else 4)
+
+    imputer.fit(np.array([-1, 2]))
+    assert not imputer.precomputed
+    assert imputer.n_values_stored == 0
+    np.testing.assert_allclose(imputer(masks), [7, -2, 6, 4], atol=1e-12)
+    assert imputer.grand_coalition_value == pytest.approx(4)
+    assert imputer.empty_coalition_value == pytest.approx(7)
+
+
+def test_refit_invalidates_cached_grand_coalition(training_data):
+    """Even without precompute, the cached grand coalition belongs to the old point."""
+    data, labels = training_data
+    imputer = ContextualImputer(LinearRegression, data, labels, empty_prediction=0)
+    imputer.fit(np.array([2, 4]))
+    assert imputer.grand_coalition_value == pytest.approx(16)
+    imputer.fit(np.array([-1, 2]))
+    assert imputer.grand_coalition_value == pytest.approx(4)
+
+
+def test_cached_models_reused_across_explanation_points(training_data):
+    """Reuse fitted models but never predictions across points."""
+    data, labels = training_data
+    models = []
+
+    def factory():
+        model = LinearRegression()
+        models.append(model)
+        return model
+
+    cached = ContextualImputer(factory, data, labels, empty_prediction=0, max_cached_models=2)
+    uncached = ContextualImputer(LinearRegression, data, labels, empty_prediction=0)
+    masks = np.array([[False, False], [True, False], [False, True], [True, True], [True, False]])
+    for point in (np.array([2, 4]), np.array([-1, 2])):
+        np.testing.assert_allclose(cached.fit(point)(masks), uncached.fit(point)(masks))
+    assert len(models) == 3  # reference plus one fit per proper coalition
+    cached.clear_model_cache()
+    np.testing.assert_allclose(cached(masks), uncached(masks))
+    assert len(models) == 5
+
+
+def test_model_cache_evicts_least_recently_used():
+    """Limit retained estimators and promote cache hits to most recently used."""
+    data = np.array(list(np.ndindex(2, 2, 2)))
+    labels = data @ np.array([2, 3, 5])
+    fit_count = 0
+
+    def factory():
+        nonlocal fit_count
+        fit_count += 1
+        return LinearRegression()
+
+    imputer = ContextualImputer(
+        factory, data, labels, empty_prediction=0, max_cached_models=2
+    ).fit(np.array([1, 1, 1]))
+    a, b, c = np.eye(3, dtype=bool)
+    imputer(np.array([a, b, a, c, a]))
+    assert fit_count == 4  # reference, A, B, C; A retained after hit
+    imputer(np.array([b]))
+    assert fit_count == 5  # B had been evicted
+
+
+@pytest.mark.parametrize("limit", [-1, 1.5, True])
+def test_invalid_cache_limit(training_data, limit):
+    """Reject invalid or ambiguous sizes before fitting a model."""
+    data, labels = training_data
+    with pytest.raises(ValueError, match="max_cached_models"):
+        ContextualImputer(
+            LinearRegression, data, labels, empty_prediction=0, max_cached_models=limit
+        )

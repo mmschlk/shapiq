@@ -134,6 +134,9 @@ Where to Start
    * - explain any model on tabular data
      - :class:`~shapiq.explainer.TabularExplainer`, with an imputer such as
        :class:`~shapiq.imputer.MarginalImputer`
+   * - explain refittable tabular models with feature-subset training
+     - :class:`~shapiq.imputer.ContextualImputer`, optionally with bounded estimator
+       caching for repeated explanations
    * - explain TabPFN
      - :class:`~shapiq.explainer.TabPFNExplainer`
    * - compute every index of a small game exactly

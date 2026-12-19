@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 from warnings import warn
 
 from shapiq.explainer.base import Explainer
+from shapiq.explainer.validation import validate_data_predict_function
 from shapiq.game_theory.indices import is_empty_value_the_baseline
 
 from .configuration import ValidApproximatorTypes, setup_approximator
@@ -131,15 +132,18 @@ class TabularExplainer(Explainer):
                 msg = "Select the output via ContextualImputer.predict_function, not class_index."
                 raise ValueError(msg)
 
-        super().__init__(model, data, class_index, index=index, max_order=max_order)
-
-        if isinstance(imputer, ContextualImputer):
+            # Defer validation until the imputer's explicit callback is installed.
+            super().__init__(model, None, class_index, index=index, max_order=max_order)
             contextual_imputer = imputer
 
             def predict_contextual(_model: Model, x: np.ndarray) -> np.ndarray:
                 return contextual_imputer.predict(x)
 
             self._shapiq_predict_function = predict_contextual
+            validate_data_predict_function(data, predict_function=self.predict, raise_error=False)
+            self._data = data
+        else:
+            super().__init__(model, data, class_index, index=index, max_order=max_order)
 
         # get class for self
         class_name = self.__class__.__name__
