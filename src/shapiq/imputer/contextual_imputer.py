@@ -28,6 +28,11 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
     configure deterministic seeds in the factory. Refitting can be expensive; use a
     suitable coalition budget. No model-specific package is required by this imputer.
 
+    When an estimator needs feature-dependent settings, such as categorical column
+    indices in TabPFN or column selectors in a scikit-learn pipeline, use
+    ``configure_model``. It receives the original retained feature indices before
+    each new estimator is fitted, including the full reference estimator.
+
     For repeated explanations, opt into bounded least-recently-used model caching with
     ``max_cached_models``. Only fitted proper-coalition estimators are cached, never their
     predictions. Caching assumes deterministic fits, unchanged training data and estimator
@@ -57,6 +62,7 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
         predict_function: Callable[[TModel, np.ndarray], np.ndarray] | None = None,
         verbose: bool = False,
         max_cached_models: int = 0,
+        configure_model: Callable[[TModel, tuple[int, ...]], None] | None = None,
     ) -> None:
         """Initialize an independent reference estimator and the empty coalition value.
 
@@ -73,6 +79,10 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
             max_cached_models: Maximum number of fitted proper-coalition estimators
                 retained across explanation points. Zero (default) disables caching.
                 The full reference estimator is retained separately.
+            configure_model: Optional callback receiving the fresh model and the original
+                indices of retained features, in training-column order. Set any subset-specific
+                parameters on the model before fit. This is called for the full model as well
+                as each new subset model, but not for cache hits or the empty coalition.
 
         """
         if (
@@ -109,7 +119,10 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
         self.y_train = y_train.copy()
         self.model_factory = model_factory
         self._context_predict_function = predict_function
+        self._configure_model = configure_model
         model = model_factory()
+        if configure_model is not None:
+            configure_model(model, tuple(range(x_train.shape[1])))
         model.fit(self.x_train.copy(), self.y_train.copy())
         super().__init__(
             model=model,
@@ -182,6 +195,9 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
             if model is self.model or any(model is cached for cached in self._model_cache.values()):
                 msg = "model_factory must return a fresh estimator on every call."
                 raise ValueError(msg)
+            if self._configure_model is not None:
+                features = tuple(int(feature) for feature in np.flatnonzero(coalition))
+                self._configure_model(model, features)
             model.fit(self.x_train[:, coalition], self.y_train.copy())
             output[i] = self._predict_model(model, x[:, coalition])[0]
             if self._max_cached_models:

@@ -73,3 +73,57 @@ fig.tight_layout()
 plt.show()
 
 print(f"Uncached: {uncached_seconds:.3f}s; cached: {cached_seconds:.3f}s")
+
+# %%
+# Models with Feature-Dependent Configuration
+# -------------------------------------------
+# Some estimators take column positions as parameters. For example, TabPFN accepts
+# ``categorical_features_indices`` relative to the data passed to its fit method.
+# When a preceding column is dropped, an original index of 3 can become 1. The
+# ``configure_model`` hook receives the retained *original* indices in their original
+# order, so parameters can be remapped before each new fit. It also runs before the
+# full reference fit and is not called again for cache hits.
+#
+# The following illustrates a binary classifier, assuming columns 1 and 3 are
+# categorical and ``train_x``, ``train_y``, and ``reference_x`` are prepared arrays.
+# Set a compatible local TabPFN checkpoint to avoid a weight download.
+#
+# .. code-block:: python
+#
+#    from tabpfn import TabPFNClassifier
+#
+#    categorical = {1, 3}
+#
+#    def factory():
+#        return TabPFNClassifier(
+#            model_path="/path/to/tabpfn-v2-classifier.ckpt",
+#            n_estimators=1,
+#            device="cpu",
+#            random_state=42,
+#        )
+#
+#    def configure(model, features):
+#        model.categorical_features_indices = [
+#            i for i, original in enumerate(features) if original in categorical
+#        ]
+#
+#    imputer = ContextualImputer(
+#        factory, train_x, train_y,
+#        x_test=reference_x,
+#        configure_model=configure,
+#        predict_function=lambda model, x: model.predict_proba(x)[:, 1],
+#    )
+#    explainer = TabularExplainer(imputer.model, reference_x, imputer=imputer)
+#    values = explainer.explain(reference_x[0], budget=128)
+#
+# For TabICL, a factory can instead construct a ``TabICLClassifier`` with a compatible
+# local checkpoint and ``allow_auto_download=False``. Numerical inputs can usually be
+# passed without a column-configuration hook. In both cases the prediction callback
+# selects the same class-probability column for every coalition.
+#
+# Opt-in integration tests in
+# ``tests/shapiq/tests_unit/tests_imputer/test_contextual_foundation_models.py``
+# compare each coalition against direct fits. With the model libraries installed,
+# set ``TABPFN_CHECKPOINT`` and/or ``TABICL_CHECKPOINT`` to existing compatible classifier
+# checkpoints, then run that test file with pytest. This allows CPU smoke tests without
+# automatically retrieving model weights during the test run.

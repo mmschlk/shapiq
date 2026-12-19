@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder
 
 from shapiq.imputer.contextual_imputer import ContextualImputer
 
@@ -227,3 +230,85 @@ def test_invalid_cache_limit(training_data, limit):
         ContextualImputer(
             LinearRegression, data, labels, empty_prediction=0, max_cached_models=limit
         )
+
+
+@pytest.mark.parametrize("cache_size", [0, 6])
+def test_configure_model_remaps_pipeline_columns(cache_size):
+    """Original feature indices allow column-based pipelines to fit any subset."""
+    data = np.array(list(np.ndindex(2, 3, 2)))
+    labels = 2 * data[:, 0] + 3 * (data[:, 1] == 1) + 5 * data[:, 2]
+    configured = []
+
+    def factory():
+        return Pipeline(
+            [
+                (
+                    "preprocessing",
+                    ColumnTransformer(
+                        [("categorical", OneHotEncoder(handle_unknown="ignore"), [1])],
+                        remainder="passthrough",
+                    ),
+                ),
+                ("regression", LinearRegression()),
+            ]
+        )
+
+    def configure(model, features):
+        configured.append(features)
+        categorical = [i for i, original in enumerate(features) if original == 1]
+        model.set_params(
+            preprocessing__transformers=[
+                ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical),
+            ]
+        )
+
+    imputer = ContextualImputer(
+        factory,
+        data,
+        labels,
+        x_test=data,
+        max_cached_models=cache_size,
+        configure_model=configure,
+    )
+    masks = np.array(list(np.ndindex(2, 2, 2)), dtype=bool)
+    # Independent balanced inputs make the conditional subset effects analytic.
+    for point in (np.array([1, 1, 1]), np.array([0, 2, 0])):
+        baseline = labels.mean()
+        contributions = np.array(
+            [2 * point[0] - 1, 3 * (point[1] == 1) - 1, 5 * point[2] - 2.5]
+        )
+        np.testing.assert_allclose(
+            imputer.fit(point)(masks), baseline + masks @ contributions, atol=1e-10
+        )
+    assert configured[0] == (0, 1, 2)
+    assert set(configured) == {(0, 1, 2), (0,), (1,), (2,), (0, 1), (0, 2), (1, 2)}
+    assert len(configured) == (7 if cache_size else 13)
+    assert imputer.model.named_steps["preprocessing"].transformers[0][2] == [1]
+
+
+def test_configure_model_failure_is_not_cached(training_data):
+    """Failed configuration must not contaminate the reference or enter the cache."""
+    data, labels = training_data
+    configured = []
+
+    def configure(model, features):
+        configured.append(features)
+        if features == (0,) and configured.count((0,)) == 1:
+            msg = "configuration failed"
+            raise RuntimeError(msg)
+
+    imputer = ContextualImputer(
+        LinearRegression,
+        data,
+        labels,
+        empty_prediction=0,
+        max_cached_models=1,
+        configure_model=configure,
+    ).fit(np.array([2, 4]))
+    mask = np.array([[True, False]])
+    with pytest.raises(RuntimeError, match="configuration failed"):
+        imputer(mask)
+    np.testing.assert_allclose(imputer.predict(np.array([[2, 4]])), [16])
+    np.testing.assert_allclose(imputer(mask), [4])
+    np.testing.assert_allclose(imputer(mask), [4])
+    assert configured == [(0, 1), (0,), (0,)]
