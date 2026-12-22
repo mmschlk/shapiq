@@ -1073,11 +1073,8 @@ public:
             // the scan covers only a handful of structural bytes — false
             // positives from binary array payload data are impossible.
 
-            // base_weights → leaf/split values (stream already positioned at '[')
+            // base_weights → internal-node values (stream already positioned at '[')
             treeStream.fillArray(tree.values.data(), num_nodes, base_score_per_tree);
-            if (forest.negated_class_one)
-                for (double &value : tree.values)
-                    value = -value;
 
             // categories group: CSR metadata of categorical splits (all arrays empty for
             // non-categorical models). categories = flat category values, categories_nodes =
@@ -1114,14 +1111,19 @@ public:
             treeStream.skipTo(14, "right_children");
             treeStream.fillArray(tree.right_children.data(), num_nodes);
 
+            // split_conditions stores split thresholds and learning-rate-scaled leaf values.
+            treeStream.skipTo(16, "split_conditions");
+            treeStream.fillArray(tree.thresholds.data(), num_nodes);
+
             for (uint64_t j = 0; j < num_nodes; j++)
             {
                 tree.default_children[j] = tree.default_children[j] == 1 ? tree.left_children[j] : tree.right_children[j];
+                if (tree.left_children[j] == -1)
+                    tree.values[j] = tree.thresholds[j] + base_score_per_tree;
             }
-
-            // split_conditions → thresholds
-            treeStream.skipTo(16, "split_conditions");
-            treeStream.fillArray(tree.thresholds.data(), num_nodes);
+            if (forest.negated_class_one)
+                for (double &value : tree.values)
+                    value = -value;
 
             // split_indices → feature IDs
             treeStream.skipTo(13, "split_indices");

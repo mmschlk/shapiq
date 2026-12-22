@@ -2,6 +2,10 @@
 
 ## Development
 
+### Bugfixes
+
+- fixes `TreeExplainer` attributions and baselines for models trained with XGBoost 3.5. [#673](https://github.com/mmschlk/shapiq/issues/673)
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
