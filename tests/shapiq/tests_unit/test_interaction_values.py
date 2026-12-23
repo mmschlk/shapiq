@@ -147,6 +147,37 @@ def test_initialization(index, n, min_order, max_order, estimation_budget, estim
     assert interaction_values[()] == 0
 
 
+def test_eq_different_number_of_interactions():
+    """Tests that objects with a different number of interactions compare as not equal."""
+    full = InteractionValues(
+        values=np.array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]),
+        interaction_lookup={(0,): 0, (1,): 1, (2,): 2, (0, 1): 3, (0, 2): 4, (1, 2): 5},
+        index="SII",
+        n_players=3,
+        min_order=1,
+        max_order=2,
+    )
+    # same metadata, but two of the interactions are not stored
+    partial = InteractionValues(
+        values=np.array([0.1, 0.2, 0.3, 0.4]),
+        interaction_lookup={(0,): 0, (1,): 1, (2,): 2, (0, 1): 3},
+        index="SII",
+        n_players=3,
+        min_order=1,
+        max_order=2,
+    )
+    assert (full == partial) is False
+    assert full != partial
+    assert (partial == full) is False
+    assert partial != full
+
+    # an object does not equal its sparsified copy
+    sparsified = copy(full)
+    sparsified.sparsify(threshold=0.25)
+    assert len(sparsified) < len(full)
+    assert full != sparsified
+
+
 def test_add():
     """Tests the __add__ method of the InteractionValues dataclass."""
     index = "SII"

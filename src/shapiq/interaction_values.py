@@ -433,9 +433,11 @@ class InteractionValues:
             or not np.allclose(self.baseline_value, other.baseline_value)
         ):
             return False
-        if not np.allclose(self.values, other.values):
+        # compare the interactions first: values of different interactions are not comparable
+        # (and do not broadcast when the number of interactions differs)
+        if self.interaction_lookup != other.interaction_lookup:
             return False
-        return self.interaction_lookup == other.interaction_lookup
+        return bool(np.allclose(self.values, other.values))
 
     def __ne__(self, other: object) -> bool:
         """Checks if two InteractionValues objects are not equal.

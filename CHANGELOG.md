@@ -2,6 +2,10 @@
 
 ## Development
 
+### Bugfixes
+
+- fixes `InteractionValues.__eq__` (and `!=`) raising a `ValueError` when the two objects store a different number of interactions (e.g. after `sparsify`). The comparison now returns `False`.
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
