@@ -7,6 +7,7 @@ import warnings
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, get_args
 
 import numpy as np
+from scipy.linalg import LinAlgWarning, solve
 from scipy.special import bernoulli, binom
 
 from shapiq.approximator.base import Approximator
@@ -619,9 +620,10 @@ def solve_regression(
 ) -> np.ndarray:
     """Solves the Shapley regression problem using weighted least squares (WLS).
 
-    By default, this attempts a fast solution using the normal equations. If the
-    Gram matrix is singular or ill-conditioned, it falls back to a robust
-    Singular Value Decomposition (SVD) solver.
+    By default, this attempts a fast positive-definite solve of the normal equations.
+    Underdetermined systems bypass the Gram matrix and use SVD directly, returning a
+    minimum-norm solution. Singular or numerically ill-conditioned Gram matrices also
+    fall back to SVD rather than returning unreliable coefficients.
 
     Args:
         X: The regression matrix of shape ``[n_coalitions, n_interactions]``.
@@ -634,20 +636,34 @@ def solve_regression(
     Returns:
         The approximated interaction values of shape ``[n_interactions]``.
     """
-    # Explicit override: go straight to the robust, SVD-backed solver
-    if use_svd:
-        W_sqrt = np.sqrt(kernel_weights)
-        return np.linalg.lstsq(W_sqrt[:, np.newaxis] * X, W_sqrt * y, rcond=None)[0]
+    # Avoid forming a singular, potentially much larger Gram matrix when the number
+    # of effective observations is smaller than the number of unknown coefficients.
+    if not (
+        use_svd
+        or X.shape[0] < X.shape[1]
+        or np.count_nonzero(kernel_weights) < X.shape[1]
+    ):
+        with np.errstate(over="ignore", invalid="ignore"):
+            WX = kernel_weights[:, np.newaxis] * X
+            gram = X.T @ WX
+            rhs = WX.T @ y
+        if not np.all(np.isfinite(gram)) or not np.all(np.isfinite(rhs)):
+            return np.full(X.shape[1], np.nan)
 
-    # Standard fast path (try the fast way, catch the error if it fails)
-    try:
-        WX = kernel_weights[:, np.newaxis] * X
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            # Solves (X^T * W * X) * phi = X^T * W * y
-            return np.linalg.solve(X.T @ WX, WX.T @ y)
+        try:
+            with warnings.catch_warnings():
+                # Cholesky detects non-positive-definite Gram matrices. SciPy also
+                # estimates the reciprocal condition number and warns if the solve
+                # may be inaccurate, even when a finite solution can be computed.
+                warnings.simplefilter("error", category=LinAlgWarning)
+                return solve(gram, rhs, assume_a="pos", check_finite=False)
+        except (np.linalg.LinAlgError, LinAlgWarning, ValueError):
+            pass
 
-    except (np.linalg.LinAlgError, ValueError):
-        # Fallback: Gram matrix is singular. Use robust SVD approach.
-        W_sqrt = np.sqrt(kernel_weights)
-        return np.linalg.lstsq(W_sqrt[:, np.newaxis] * X, W_sqrt * y, rcond=None)[0]
+    W_sqrt = np.sqrt(kernel_weights)
+    with np.errstate(over="ignore", invalid="ignore"):
+        design = W_sqrt[:, np.newaxis] * X
+        response = W_sqrt * y
+    if not np.all(np.isfinite(design)) or not np.all(np.isfinite(response)):
+        return np.full(X.shape[1], np.nan)
+    return np.linalg.lstsq(design, response, rcond=None)[0]

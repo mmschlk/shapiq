@@ -48,8 +48,8 @@ def test_solve_regression_rank_deficient_falls_back_to_lstsq():
     weights = np.ones(n_rows)
 
     result = solve_regression(X=X, y=y, kernel_weights=weights, use_svd=False)
-    assert result.shape == (n_cols,)
-    assert np.all(np.isfinite(result)), f"Expected finite result, got {result}"
+    expected = solve_regression(X, y, weights, use_svd=True)
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
 
 
 def test_solve_regression_gram_nan_guard():
@@ -86,3 +86,36 @@ def test_solve_regression_underdetermined_no_svd():
     result = solve_regression(X=X, y=y, kernel_weights=weights, use_svd=False)
     assert result.shape == (n_cols,)
     assert np.all(np.isfinite(result)), f"Expected finite result, got {result}"
+
+
+@pytest.mark.parametrize("zero_weight_rows", [False, True])
+def test_underdetermined_regression_returns_minimum_norm(zero_weight_rows):
+    """A nearly singular Gram solve can succeed but return an arbitrary large solution."""
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((4, 9))
+    y = rng.normal(size=4)
+    weights = np.exp(rng.normal(size=4))
+    if zero_weight_rows:
+        X = np.vstack((X, rng.normal(size=(10, 9))))
+        y = np.concatenate((y, rng.normal(size=10)))
+        weights = np.concatenate((weights, np.zeros(10)))
+
+    expected = solve_regression(X, y, weights, use_svd=True)
+    result = solve_regression(X, y, weights)
+
+    np.testing.assert_allclose(result, expected, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(X[weights > 0] @ result, y[weights > 0], atol=1e-12)
+
+
+def test_ill_conditioned_regression_matches_svd():
+    """A near-collinear design has unreliable normal equations, even with many rows."""
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(30, 4))
+    X[:, 3] = X[:, 1] + 1e-9 * rng.normal(size=30)
+    y = X @ np.arange(1.0, 5.0)
+    weights = np.ones(30)
+
+    expected = solve_regression(X, y, weights, use_svd=True)
+    result = solve_regression(X, y, weights)
+
+    np.testing.assert_allclose(result, expected, rtol=1e-7, atol=1e-7)
