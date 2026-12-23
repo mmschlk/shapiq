@@ -746,8 +746,8 @@ def _build_xgb_ubjson(n_nodes: int = 3) -> bytes:
     """Build a minimal XGBoost-like UBJSON byte sequence with one tree of *n_nodes* nodes.
 
     Uses the same key ordering that ``ByteStream.extractTreeStructure()`` expects,
-    so the normal parser code path is exercised end-to-end.  All leaf/node values
-    are 1.0; children are -1 (every node is treated as a leaf sentinel).
+    so the normal parser code path is exercised end-to-end. All nodes are leaves.
+    The unscaled weights are 1.0 and the saved leaf predictions are 0.5.
     """
 
     def _key(name: str) -> bytes:
@@ -805,8 +805,8 @@ def test_xgb_ubjson_valid_parse():
     assert len(node_ids) == 1, "Expected 1 tree"
     assert node_ids[0].shape == (3,), "Expected 3 nodes"
     np.testing.assert_array_equal(node_ids[0], [0, 1, 2])
-    # base_score = 0 → each value = 1.0 (stored as float32)
-    np.testing.assert_allclose(values[0], [1.0, 1.0, 1.0], rtol=1e-5)
+    # With a zero base score, each value is the saved leaf prediction.
+    np.testing.assert_allclose(values[0], [0.5, 0.5, 0.5], rtol=1e-5)
     np.testing.assert_allclose(thresholds[0], [0.5, 0.5, 0.5], rtol=1e-5)
     # All children are -1 (leaf sentinel)
     np.testing.assert_array_equal(left[0], [-1, -1, -1])
