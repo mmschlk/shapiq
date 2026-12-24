@@ -5,6 +5,10 @@ a common interface: pass a :class:`~shapiq.Game` and a computational budget, and
 :class:`~shapiq.interaction_values.InteractionValues` as output.
 """
 
+from typing import Never, get_args
+
+from shapiq.game_theory.moebius_converter import ValidMoebiusConverterIndices
+
 from .base import Approximator
 from .marginals import OwenSamplingSV, StratifiedSamplingSV
 from .montecarlo import SHAPIQ, SVARM, SVARMIQ, UnbiasedKernelSHAP
@@ -24,32 +28,45 @@ from .regression import (
     kADDSHAP,
 )
 
+
+class _UnavailableApproximator(Approximator):
+    """Concrete placeholder that reports why an optional approximator is unavailable.
+
+    Implement both abstract methods so ABCs do not raise a TypeError before the
+    constructor has a chance to report the original, actionable ImportError.
+    """
+
+    _import_error: ImportError
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        """Raise the import error identifying the missing optional extra."""
+        raise self._import_error
+
+    def approximate(self, *_args: object, **_kwargs: object) -> Never:
+        """Report the same import error if called directly."""
+        raise self._import_error
+
+
 try:
     from .shapleig import ShaplEIG
 except ImportError as _e:
 
-    class ShaplEIG(Approximator):
+    class ShaplEIG(_UnavailableApproximator):
         """Placeholder raised when the optional ``shapleig`` extra is not installed."""
 
         _import_error = _e
-
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            """Raise an informative ImportError pointing to the missing extra."""
-            raise self._import_error
+        valid_indices = ("SV",)
 
 
 try:
     from .sparse import SPEX
 except ImportError as _e:
 
-    class SPEX(Approximator):
+    class SPEX(_UnavailableApproximator):
         """Placeholder raised when the optional ``sparse`` extra is not installed."""
 
         _import_error = _e
-
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            """Raise an informative ImportError pointing to the missing extra."""
-            raise self._import_error
+        valid_indices = tuple(get_args(ValidMoebiusConverterIndices))
 
 
 # contains all SV approximators
