@@ -138,12 +138,9 @@ class ExactComputer:
             return copy.deepcopy(self._computed[(index, order)])
 
         match index:
-            case "Moebius":
-                # TODO(mmshlk): Why do we not use shapley_base_interaction here?  # noqa: TD003
-                result = self.moebius_transform
-            case "Co-Moebius":
-                # TODO(mmshlk): Why do we not use shapley_base_interaction here?  # noqa: TD003
-                result = self.shapley_base_interaction(index, order)
+            case "Moebius" | "Co-Moebius":
+                # The fast path already caches the result and returns a defensive copy.
+                return self.base_interaction(index, order)
             case "k-SII" | "STII" | "kADD-SHAP":  # Shapley interactions
                 result = self.shapley_interactions(index, order)
             case "FSII" | "FBII":  # Faithful Shapley/Banzhaf Interaction Index
@@ -222,37 +219,65 @@ class ExactComputer:
 
     @property
     def moebius_transform(self) -> InteractionValues:
-        """Computes and returns the Moebius transform of the game."""
-        try:
-            return self._computed[("Moebius", self.n_players)]
-        except KeyError:  # if not computed yet, just continue
-            pass
+        """Compute and return the full Moebius transform of the game.
 
-        # compute the Moebius transform
-        moebius_transform = np.zeros(2**self.n_players)
-        coalition_lookup = {}
-        for interaction_pos, interaction in enumerate(powerset(self._grand_coalition_set)):
-            coalition_lookup[interaction] = interaction_pos
-            interaction_size = len(interaction)
-            for coalition in powerset(interaction):
-                coalition_pos = self.coalition_lookup[coalition]
-                moebius_transform[interaction_pos] += (-1) ** (
-                    interaction_size - len(coalition)
-                ) * self.game_values[coalition_pos]
+        To return interactions only through order ``k``, use ``self("Moebius", k)``.
+        """
+        return self("Moebius", self.n_players)
 
-        # fill result into InteractionValues object and storage dictionary
-        interaction_values = InteractionValues(
-            values=moebius_transform,
-            index="Moebius",
-            max_order=self.n_players,
+    def _fast_moebius_transform(
+        self, index: Literal["Moebius", "Co-Moebius"], order: int
+    ) -> InteractionValues:
+        """Compute exact subset differences in O(n * 2**n) time and O(2**n) space.
+
+        The game is evaluated in cardinality order. Reindex its values by binary
+        coalition mask so that each player corresponds to a strided axis. Along
+        that axis, subtract the value without the player from the value with it.
+        Applying this once per player gives the discrete derivatives at the empty
+        coalition (Moebius) or at the complement of the interaction (Co-Moebius).
+        """
+        if not 0 <= order <= self.n_players:
+            msg = f"order must be between 0 and {self.n_players}, got {order}."
+            raise ValueError(msg)
+
+        # Convert the existing coalition order to binary masks. Do not mutate the
+        # shared game values, which may be reused by other interaction indices.
+        masks = np.empty(2**self.n_players, dtype=np.intp)
+        for coalition, position in self.coalition_lookup.items():
+            masks[position] = sum(1 << player for player in coalition)
+        transformed = np.empty(masks.size, dtype=float)
+        transformed[masks] = self.game_values
+        for player in range(self.n_players):
+            stride = 1 << player
+            blocks = transformed.reshape(-1, 2 * stride)
+            if index == "Moebius":
+                blocks[:, stride:] -= blocks[:, :stride]
+            else:
+                # Store the derivative at the absent-player position instead.
+                np.subtract(blocks[:, stride:], blocks[:, :stride], out=blocks[:, :stride])
+
+        # compute_game_values orders coalitions by cardinality, so the first
+        # count entries contain exactly the requested interactions.
+        count = self._n_interactions[order]
+        interaction_lookup = {
+            coalition: position
+            for coalition, position in self.coalition_lookup.items()
+            if position < count
+        }
+        output_masks = masks[:count]
+        if index == "Co-Moebius":
+            # The derivative positions are the complements of their interactions.
+            output_masks = (masks.size - 1) ^ output_masks
+        return InteractionValues(
+            values=transformed[output_masks],
+            index=index,
+            max_order=order,
             min_order=0,
             n_players=self.n_players,
-            interaction_lookup=coalition_lookup,
+            interaction_lookup=interaction_lookup,
             estimated=False,
             baseline_value=self.baseline_value,
         )
-        self._computed[("Moebius", self.n_players)] = copy.deepcopy(interaction_values)
-        return copy.deepcopy(interaction_values)
 
     def _base_weights(
         self,
@@ -492,6 +517,11 @@ class ExactComputer:
             An InteractionValues object containing the base interactions.
 
         """
+        if index in ("Moebius", "Co-Moebius"):
+            if (index, order) not in self._computed:
+                self._computed[(index, order)] = self._fast_moebius_transform(index, order)
+            return copy.deepcopy(self._computed[(index, order)])
+
         base_interaction_values = np.zeros(self._n_interactions[order])
         base_weights = self._get_base_weights(index, order)
         for coalition in powerset(self._grand_coalition_set):

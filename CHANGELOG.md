@@ -2,6 +2,8 @@
 
 ## Development
 
+- speeds up exact Moebius and Co-Moebius transforms using binary subset differences in `O(n * 2**n)` time, and respects the requested interaction order for `ExactComputer("Moebius", order)`. The full `moebius_transform` property remains available; all `2**n` game evaluations are still required. [#451](https://github.com/mmschlk/shapiq/issues/451)
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
