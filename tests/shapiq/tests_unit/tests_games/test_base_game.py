@@ -223,6 +223,7 @@ def test_compute():
 
     result = game.compute(coalitions=coalitions)
     assert len(result[0]) == len(coalitions)  # number of coalitions is correct
+    assert result[1] == {(0,): 0, (1, 2): 1}
     assert result[2] == normalization_value
     assert len(result) == 3  # game_values, normalization_value and coalition_lookup
 
@@ -285,10 +286,82 @@ def test_precompute_casts_coalitions_to_bool(dtype: type, *, two_dim: bool):
 
     # precompute only the given coalitions and look them up afterwards
     game = MaskedSumGame()
-    game.precompute(coalitions=coalitions.reshape(1, -1))
+    game.precompute(coalitions=coalitions)
     assert game[(0, 2)] == pytest.approx(101.0)
     assert game(coalitions) == pytest.approx([101.0])
     assert game.received_dtypes == [np.dtype(bool)]
+
+
+@pytest.mark.parametrize("precomputed", [False, True])
+def test_compute_lookup_matches_requested_coalitions(precomputed: bool) -> None:
+    """Compute reports row indices even with duplicates and unrelated cached coalitions."""
+    game = MaskedSumGame()
+    game.normalization_value = 7.0
+    if precomputed:
+        game.precompute(np.array([[0, 0, 0], [1, 1, 1]], dtype=bool))
+    cached = game.game_values.copy()
+    coalitions = np.array([[0, 0, 1], [1, 0, 0], [0, 0, 1], [0, 1, 1]], dtype=bool)
+
+    values, lookup, baseline = game.compute(coalitions)
+
+    np.testing.assert_array_equal(values, [100, 1, 100, 110])
+    assert lookup == {(2,): 2, (0,): 1, (1, 2): 3}
+    assert baseline == game.normalization_value == 7.0
+    assert game.precomputed is precomputed
+    assert game.game_values == cached
+
+
+@pytest.mark.parametrize("dtype", COALITION_DTYPES)
+def test_compute_lookup_for_single_coalition(dtype: type) -> None:
+    """A single one-dimensional coalition has one value and one lookup entry."""
+    game = MaskedSumGame()
+    values, lookup, baseline = game.compute(_masked_sum_coalitions(dtype, two_dim=False))
+    np.testing.assert_array_equal(values, [101.0])
+    assert lookup == {(0, 2): 0}
+    assert baseline == 0.0
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_precompute_restores_normalization_after_model_error(verbose: bool) -> None:
+    """A failed model evaluation must not change subsequent normalized results."""
+
+    class FailingGame(Game):
+        """A game that raises for a coalition containing the final player."""
+
+        def value_function(self, coalitions: np.ndarray) -> np.ndarray:
+            if coalitions[:, -1].any():
+                raise RuntimeError("model evaluation failed")
+            return 5.0 + coalitions.sum(axis=1)
+
+    game = FailingGame(3, normalization_value=5.0, verbose=verbose)
+
+    with pytest.raises(RuntimeError, match="model evaluation failed"):
+        game.precompute()
+
+    assert game.normalization_value == 5.0
+    assert not game.precomputed
+    assert game.game_values == {}
+    np.testing.assert_array_equal(game(np.array([[0, 0, 0], [0, 1, 0]])), [0.0, 1.0])
+    game.precompute(np.array([[0, 0, 0], [0, 1, 0]]))
+    assert game.precomputed
+    assert game.game_values == {(): 5.0, (1,): 6.0}
+    np.testing.assert_array_equal(game(np.array([[0, 1, 0], [0, 0, 0]])), [1.0, 0.0])
+
+
+def test_failed_precompute_preserves_existing_cache_and_normalization() -> None:
+    """Trying to precompute an uncached coalition leaves the existing partial cache intact."""
+    game = MaskedSumGame()
+    game.normalization_value = 10.0
+    game.precompute(np.array([[1, 0, 0], [0, 1, 0]]))
+    cached = game.game_values.copy()
+
+    with pytest.raises(KeyError, match="not stored"):
+        game.precompute(np.array([[0, 0, 1]]))
+
+    assert game.game_values == cached
+    assert game.precomputed
+    assert game.normalization_value == 10.0
+    np.testing.assert_array_equal(game(np.array([[0, 1, 0], [1, 0, 0]])), [0.0, -9.0])
 
 
 def check_game_equality(game1: Game, game2: Game):
