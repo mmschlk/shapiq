@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import copy
-import warnings
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, get_args
 
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve, get_lapack_funcs
 from scipy.special import bernoulli, binom
 
 from shapiq.approximator.base import Approximator
@@ -619,9 +619,12 @@ def solve_regression(
 ) -> np.ndarray:
     """Solves the Shapley regression problem using weighted least squares (WLS).
 
-    By default, this attempts a fast solution using the normal equations. If the
-    Gram matrix is singular or ill-conditioned, it falls back to a robust
-    Singular Value Decomposition (SVD) solver.
+    By default, this attempts a fast positive-definite solve of the normal equations.
+    Underdetermined systems bypass the Gram matrix and use SVD directly, returning a
+    minimum-norm solution. Singular, non-finite, or poorly conditioned Gram matrices
+    also fall back to SVD rather than returning unreliable coefficients. The fast path
+    requires an estimated reciprocal condition number of at least the square root
+    of machine epsilon (for the Gram matrix's floating-point precision).
 
     Args:
         X: The regression matrix of shape ``[n_coalitions, n_interactions]``.
@@ -634,20 +637,44 @@ def solve_regression(
     Returns:
         The approximated interaction values of shape ``[n_interactions]``.
     """
-    # Explicit override: go straight to the robust, SVD-backed solver
-    if use_svd:
-        W_sqrt = np.sqrt(kernel_weights)
-        return np.linalg.lstsq(W_sqrt[:, np.newaxis] * X, W_sqrt * y, rcond=None)[0]
+    # Avoid forming a singular, potentially much larger Gram matrix when the number
+    # of effective observations is smaller than the number of unknown coefficients.
+    if not (
+        use_svd
+        or X.shape[1] == 0
+        or X.shape[0] < X.shape[1]
+        or np.count_nonzero(kernel_weights) < X.shape[1]
+    ):
+        with np.errstate(over="ignore", invalid="ignore"):
+            WX = kernel_weights[:, np.newaxis] * X
+            gram = X.T @ WX
+            rhs = WX.T @ y
+        if np.all(np.isfinite(gram)) and np.all(np.isfinite(rhs)):
+            try:
+                # Reuse the Cholesky factor for condition estimation and solving.
+                # The normal equations square the design's condition number, so
+                # waiting for a singularity warning (rcond < eps) can already
+                # have lost most of the coefficients' significant digits.
+                factor, lower = cho_factor(gram, check_finite=False)
+                pocon = get_lapack_funcs("pocon", (factor,))
+                with np.errstate(over="ignore", invalid="ignore"):
+                    gram_norm = np.linalg.norm(gram, ord=1)
+                if np.isfinite(gram_norm):
+                    rcond, info = pocon(factor, gram_norm, uplo="L" if lower else "U")
+                    if info == 0 and rcond >= np.sqrt(np.finfo(factor.real.dtype).eps):
+                        result = cho_solve((factor, lower), rhs, check_finite=False)
+                        if np.all(np.isfinite(result)):
+                            return result
+            except (np.linalg.LinAlgError, ValueError):
+                pass
 
-    # Standard fast path (try the fast way, catch the error if it fails)
-    try:
-        WX = kernel_weights[:, np.newaxis] * X
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", category=RuntimeWarning)
-            # Solves (X^T * W * X) * phi = X^T * W * y
-            return np.linalg.solve(X.T @ WX, WX.T @ y)
+        # A non-finite Gram matrix is not evidence that the weighted design is
+        # non-finite: forming X.T @ W @ X can overflow for finite inputs.
 
-    except (np.linalg.LinAlgError, ValueError):
-        # Fallback: Gram matrix is singular. Use robust SVD approach.
-        W_sqrt = np.sqrt(kernel_weights)
-        return np.linalg.lstsq(W_sqrt[:, np.newaxis] * X, W_sqrt * y, rcond=None)[0]
+    W_sqrt = np.sqrt(kernel_weights)
+    with np.errstate(over="ignore", invalid="ignore"):
+        design = W_sqrt[:, np.newaxis] * X
+        response = W_sqrt * y
+    if not np.all(np.isfinite(design)) or not np.all(np.isfinite(response)):
+        return np.full(X.shape[1], np.nan)
+    return np.linalg.lstsq(design, response, rcond=None)[0]

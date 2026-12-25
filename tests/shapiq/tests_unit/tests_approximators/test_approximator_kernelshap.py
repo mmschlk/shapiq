@@ -48,3 +48,23 @@ def test_approximate(n, budget):
     # check efficiency
     efficiency = np.sum(sv_estimates.values)
     assert efficiency == pytest.approx(2.0, abs=0.1)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_small_budget_returns_stable_additive_estimate(seed):
+    """The underdetermined fit preserves efficiency without arbitrary large coefficients."""
+    coefficients = np.zeros(50)
+    coefficients[[2, 9, 38]] = [4, -2, 1.5]
+
+    def game(coalitions):
+        return 3 + coalitions @ coefficients
+
+    result = KernelSHAP(n=50, random_state=seed).approximate(30, game)
+    values = np.array([result[(i,)] for i in range(50)])
+
+    assert result.estimation_budget <= 30
+    assert result.baseline_value == pytest.approx(3)
+    assert values.sum() == pytest.approx(coefficients.sum(), abs=1e-7)
+    # The true additive coefficients satisfy all observations. A minimum-norm fit
+    # must not have a larger norm than that feasible solution.
+    assert np.linalg.norm(values) <= np.linalg.norm(coefficients) + 1e-7
