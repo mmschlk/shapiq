@@ -277,7 +277,7 @@ class Game:
         """
         from shapiq.utils.saving import safe_str_to_tuple
 
-        with Path(path).open("r") as file:
+        with Path(path).open("r", encoding="utf-8") as file:
             data: GameJSON = json.load(file)
 
         metadata = data["metadata"]

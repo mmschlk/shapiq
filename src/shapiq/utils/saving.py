@@ -112,5 +112,5 @@ def save_json(data: JSONType, path: Path) -> None:
         path = path.with_suffix(".json")
 
     json_str = json.dumps(data, indent=2, ensure_ascii=False)
-    with path.open("w") as file:
+    with path.open("w", encoding="utf-8") as file:
         file.write(json_str)

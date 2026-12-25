@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import typing
 
 import numpy as np
@@ -373,3 +374,14 @@ class TestSavingGames:
         empty_value = game_loaded(game_loaded.empty_coalition)
         # the output should be the same as the original game without normalization (0.0)
         assert empty_value == dummy_game_empty_output
+
+
+def test_save_and_load_non_ascii_player_names(tmp_path):
+    """Saved games are UTF-8, independent of the platform encoding."""
+    names = ["M\u00fcller", "\u6a21\u578b"]
+    game = Game(n_players=2, player_names=names, normalization_value=0.0)
+    game.game_values = {(): 0.0, (0,): 1.0, (1,): 2.0, (0, 1): 3.0}
+    path = tmp_path / "game.json"
+    game.save(path)
+    assert json.loads(path.read_text(encoding="utf-8"))["metadata"]["player_names"] == names
+    assert list(Game.load(path).player_name_lookup) == names
