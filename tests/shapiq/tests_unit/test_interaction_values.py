@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import pathlib
 from copy import copy, deepcopy
 from typing import TYPE_CHECKING
@@ -1057,3 +1058,20 @@ def test_interaction_values_batch_from_interaction_values():
 
     with pytest.raises(ValueError, match="zero instances"):
         InteractionValuesBatch.from_interaction_values([])
+
+
+@pytest.mark.parametrize("desc", ["M\u00fcller model", "\u6a21\u578b"])
+def test_save_and_load_non_ascii_description(tmp_path, desc):
+    """Saved JSON files are UTF-8, independent of the platform encoding."""
+    interaction_values = InteractionValues(
+        values=np.array([0.1, 0.2]),
+        index="SV",
+        max_order=1,
+        min_order=1,
+        n_players=2,
+        baseline_value=0.0,
+    )
+    path = tmp_path / "values.json"
+    interaction_values.to_json_file(path, desc=desc)
+    assert json.loads(path.read_text(encoding="utf-8"))["description"] == desc
+    assert InteractionValues.load(path) == interaction_values

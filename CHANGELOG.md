@@ -2,6 +2,10 @@
 
 ## Development
 
+### Bugfixes
+
+- fixes `InteractionValues.save()` and `Game.save()` writing JSON in the platform encoding. On Windows, a file with a non-ASCII description could not be loaded again, and a description outside the code page raised `UnicodeEncodeError` after the target file had already been truncated.
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
