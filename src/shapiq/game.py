@@ -310,8 +310,9 @@ class Game:
         """Validates the coalitions and convert them to one-hot encoding.
 
         Check if the coalitions are in the correct format and convert them to one-hot encoding.
-        The format may either be a numpy array containg the coalitions in one-hot encoding or a
-        list of tuples with integers or strings.
+        The format may either be a one-dimensional NumPy vector for a single coalition, a
+        two-dimensional one-hot matrix (one row per coalition), or a list of tuples with integers
+        or strings. For a zero-player game, a zero-length vector represents its only coalition.
 
         Args:
             coalitions: The coalitions to convert to one-hot encoding.
@@ -342,17 +343,20 @@ class Game:
         )
         # check for array input and do validation
         if isinstance(coalitions, np.ndarray):
-            if len(coalitions) == 0:  # check that coalition is contained in array
-                msg = "The array of coalitions is empty."
+            if coalitions.ndim not in (1, 2):
+                msg = "The array of coalitions must be one- or two-dimensional."
                 raise TypeError(msg)
             if coalitions.ndim == 1:  # check if single coalition is correctly given
-                if len(coalitions) < self.n_players or len(coalitions) > self.n_players:
+                if len(coalitions) != self.n_players:
                     msg = (
                         "The array of coalitions is not correctly formatted."
                         f"It should have a length of {self.n_players}"
                     )
                     raise TypeError(msg)
                 coalitions = coalitions.reshape((1, self.n_players))  # type: ignore[call-overload]
+            if len(coalitions) == 0:  # check for an empty batch, not a zero-player coalition
+                msg = "The array of coalitions is empty."
+                raise TypeError(msg)
             if coalitions.shape[1] != self.n_players:  # check if players match
                 msg = (
                     f"Number of players in the coalitions ({coalitions.shape[1]}) does not match "

@@ -321,6 +321,77 @@ def test_compute_lookup_for_single_coalition(dtype: type) -> None:
     assert baseline == 0.0
 
 
+@pytest.mark.parametrize("method", ["__call__", "compute", "precompute"])
+@pytest.mark.parametrize(
+    "coalitions",
+    [np.array(True), np.array([[[1, 1], [0, 0], [1, 0]]], dtype=bool)],
+    ids=["scalar", "3d"],
+)
+def test_invalid_coalition_rank_does_not_evaluate_or_cache(
+    method: str, coalitions: np.ndarray
+) -> None:
+    """Reject non-vector/non-matrix masks before they can create invalid coalition keys."""
+
+    class RankTolerantGame(Game):
+        """A game whose model would otherwise silently accept higher-rank inputs."""
+
+        def __init__(self) -> None:
+            super().__init__(3, normalization_value=7.0)
+            self.calls = 0
+
+        def value_function(self, coalitions: np.ndarray) -> np.ndarray:
+            self.calls += 1
+            return 7.0 + coalitions.sum(axis=tuple(range(1, coalitions.ndim)))
+
+    game = RankTolerantGame()
+    with pytest.raises(TypeError, match="one- or two-dimensional"):
+        getattr(game, method)(coalitions)
+
+    assert game.calls == 0
+    assert game.game_values == {}
+    assert not game.precomputed
+    assert game.normalization_value == 7.0
+
+
+@pytest.mark.parametrize("dtype", COALITION_DTYPES)
+@pytest.mark.parametrize("two_dim", COALITION_SHAPES)
+def test_zero_player_single_coalition(dtype: type, *, two_dim: bool) -> None:
+    """A single empty coalition is valid even when there are no players."""
+
+    class ZeroPlayerGame(Game):
+        """A game with just the empty coalition and a nonzero normalization value."""
+
+        def value_function(self, coalitions: np.ndarray) -> np.ndarray:
+            assert coalitions.shape == (1, 0)
+            assert coalitions.dtype == np.dtype(bool)
+            return np.full(len(coalitions), 5.0)
+
+    game = ZeroPlayerGame(0, normalization_value=5.0)
+    coalitions = np.empty((1, 0) if two_dim else (0,), dtype=dtype)
+
+    np.testing.assert_array_equal(game(coalitions), [0.0])
+    values, lookup, baseline = game.compute(coalitions)
+    np.testing.assert_array_equal(values, [5.0])
+    assert lookup == {(): 0}
+    assert baseline == 5.0
+    game.precompute(coalitions)
+    assert game.game_values == {(): 5.0}
+    assert game.precomputed
+    np.testing.assert_array_equal(game(game.empty_coalition), [0.0])
+    np.testing.assert_array_equal(game(game.grand_coalition), [0.0])
+
+
+@pytest.mark.parametrize("n_players", [0, 3])
+@pytest.mark.parametrize("method", ["__call__", "compute", "precompute"])
+def test_empty_coalition_batch_is_rejected(n_players: int, method: str) -> None:
+    """An empty batch is not a single coalition, including for zero-player games."""
+    game = Game(n_players, normalize=False)
+    with pytest.raises(TypeError, match="array of coalitions is empty"):
+        getattr(game, method)(np.empty((0, n_players), dtype=bool))
+    assert game.game_values == {}
+    assert not game.precomputed
+
+
 @pytest.mark.parametrize("verbose", [False, True])
 def test_precompute_restores_normalization_after_model_error(verbose: bool) -> None:
     """A failed model evaluation must not change subsequent normalized results."""
