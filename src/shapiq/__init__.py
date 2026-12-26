@@ -56,6 +56,7 @@ from .graph import GraphExplainer
 # imputer classes
 from .imputer import (
     BaselineImputer,
+    ContextualImputer,
     GaussianCopulaImputer,
     GaussianImputer,
     GenerativeConditionalImputer,
@@ -134,6 +135,7 @@ __all__ = [
     "BaselineImputer",
     "GenerativeConditionalImputer",
     "TabPFNImputer",
+    "ContextualImputer",
     "GaussianImputer",
     "GaussianCopulaImputer",
     # plots
