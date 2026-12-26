@@ -21,8 +21,10 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
     Each nonempty proper coalition is evaluated using an estimator fitted on the
     corresponding training columns. The grand coalition uses a separate, fully fitted
     reference estimator. This avoids changing the state of an already-fitted model or
-    carrying state from one coalition into another. These are retraining-based values,
-    not conditional or causal expectations for a fixed fitted model.
+    carrying state from one coalition into another. Prediction inputs are copied so
+    estimators or callbacks that preprocess in place cannot change another coalition's
+    inputs or the caller's reference and prediction data. These are retraining-based
+    values, not conditional or causal expectations for a fixed fitted model.
 
     The factory must return a fresh estimator each time. For reproducible explanations,
     configure deterministic seeds in the factory. Refitting can be expensive; use a
@@ -138,7 +140,15 @@ class ContextualImputer[TModel: SklearnLikeModel](Imputer[TModel]):
 
     def _predict_model(self, model: TModel, x: np.ndarray) -> np.ndarray:
         callback = self._context_predict_function
-        predictions = model.predict(x) if callback is None else callback(model, x)
+        # Some estimators (e.g. pipelines with StandardScaler(copy=False)) preprocess
+        # in place. In particular, the grand coalition must not change the point used
+        # by later coalitions, and reference predictions must not change caller data.
+        prediction_input = x.copy()
+        predictions = (
+            model.predict(prediction_input)
+            if callback is None
+            else callback(model, prediction_input)
+        )
         values = np.asarray(predictions, dtype=float)
         if values.shape != (len(x),) or not np.all(np.isfinite(values)):
             msg = "The prediction function must return one finite scalar per row."

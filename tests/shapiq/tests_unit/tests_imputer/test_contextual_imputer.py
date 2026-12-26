@@ -7,7 +7,7 @@ import pytest
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from shapiq.imputer.contextual_imputer import ContextualImputer
 
@@ -312,3 +312,81 @@ def test_configure_model_failure_is_not_cached(training_data):
     np.testing.assert_allclose(imputer(mask), [4])
     np.testing.assert_allclose(imputer(mask), [4])
     assert configured == [(0, 1), (0,), (0,)]
+
+
+@pytest.fixture
+def inplace_pipeline_data():
+    """Independent shifted/scaled features and an in-place preprocessing pipeline."""
+    data = np.array([[10.0, 100.0], [10.0, 140.0], [20.0, 100.0], [20.0, 140.0]])
+    labels = data @ np.array([2.0, 3.0])
+
+    def factory():
+        return Pipeline(
+            [("scaler", StandardScaler(copy=False)), ("regression", LinearRegression())]
+        )
+
+    return data, labels, factory
+
+
+@pytest.mark.parametrize("use_callback", [False, True])
+def test_inplace_preprocessing_preserves_reference_data(inplace_pipeline_data, use_callback):
+    """Computing the baseline must not modify the caller's reference data."""
+    data, labels, factory = inplace_pipeline_data
+    reference = data.copy()
+    imputer = ContextualImputer(
+        factory,
+        data,
+        labels,
+        x_test=reference,
+        predict_function=(lambda model, x: model.predict(x)) if use_callback else None,
+    )
+    np.testing.assert_array_equal(reference, data)
+    assert imputer.empty_prediction == pytest.approx(labels.mean())
+
+
+@pytest.mark.parametrize("use_callback", [False, True])
+def test_inplace_preprocessing_preserves_prediction_point(inplace_pipeline_data, use_callback):
+    """Public predictions must be repeatable without mutating caller data."""
+    data, labels, factory = inplace_pipeline_data
+    imputer = ContextualImputer(
+        factory,
+        data,
+        labels,
+        empty_prediction=labels.mean(),
+        predict_function=(lambda model, x: model.predict(x)) if use_callback else None,
+    )
+    point = np.array([[25.0, 160.0]])
+    np.testing.assert_allclose(imputer.predict(point), [530.0])
+    np.testing.assert_array_equal(point, [[25.0, 160.0]])
+    np.testing.assert_allclose(imputer.predict(point), [530.0])
+
+
+@pytest.mark.parametrize("cache_size", [0, 2])
+@pytest.mark.parametrize("use_callback", [False, True])
+def test_inplace_preprocessing_does_not_change_later_coalitions(
+    inplace_pipeline_data, cache_size, use_callback
+):
+    """Repeated grand coalitions cannot change subset predictions in the same batch."""
+    data, labels, factory = inplace_pipeline_data
+    point = np.array([[25.0, 160.0]])
+    imputer = ContextualImputer(
+        factory,
+        data,
+        labels,
+        empty_prediction=labels.mean(),
+        max_cached_models=cache_size,
+        predict_function=(lambda model, x: model.predict(x)) if use_callback else None,
+    ).fit(point)
+    masks = np.array(
+        [[True, True], [True, False], [False, True], [True, True], [False, False]]
+    )
+    # Analytic values from the additive model: omitted features contribute their
+    # original training mean. In particular the full prediction repeats unchanged.
+    expected = np.array([530.0, 410.0, 510.0, 530.0, 390.0])
+    np.testing.assert_allclose(imputer(masks), expected, atol=1e-10)
+    np.testing.assert_allclose(imputer(masks[::-1]), expected[::-1], atol=1e-10)
+    np.testing.assert_allclose(imputer(masks), expected, atol=1e-10)
+    np.testing.assert_array_equal(imputer.x, point)
+    imputer.precompute()
+    np.testing.assert_allclose(imputer(masks), expected, atol=1e-10)
+    np.testing.assert_array_equal(imputer.x, point)
