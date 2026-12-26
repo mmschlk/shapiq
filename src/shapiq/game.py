@@ -310,8 +310,9 @@ class Game:
         """Validates the coalitions and convert them to one-hot encoding.
 
         Check if the coalitions are in the correct format and convert them to one-hot encoding.
-        The format may either be a numpy array containg the coalitions in one-hot encoding or a
-        list of tuples with integers or strings.
+        The format may either be a one-dimensional NumPy vector for a single coalition, a
+        two-dimensional one-hot matrix (one row per coalition), or a list of tuples with integers
+        or strings. For a zero-player game, a zero-length vector represents its only coalition.
 
         Args:
             coalitions: The coalitions to convert to one-hot encoding.
@@ -342,17 +343,20 @@ class Game:
         )
         # check for array input and do validation
         if isinstance(coalitions, np.ndarray):
-            if len(coalitions) == 0:  # check that coalition is contained in array
-                msg = "The array of coalitions is empty."
+            if coalitions.ndim not in (1, 2):
+                msg = "The array of coalitions must be one- or two-dimensional."
                 raise TypeError(msg)
             if coalitions.ndim == 1:  # check if single coalition is correctly given
-                if len(coalitions) < self.n_players or len(coalitions) > self.n_players:
+                if len(coalitions) != self.n_players:
                     msg = (
                         "The array of coalitions is not correctly formatted."
                         f"It should have a length of {self.n_players}"
                     )
                     raise TypeError(msg)
                 coalitions = coalitions.reshape((1, self.n_players))  # type: ignore[call-overload]
+            if len(coalitions) == 0:  # check for an empty batch, not a zero-player coalition
+                msg = "The array of coalitions is empty."
+                raise TypeError(msg)
             if coalitions.shape[1] != self.n_players:  # check if players match
                 msg = (
                     f"Number of players in the coalitions ({coalitions.shape[1]}) does not match "
@@ -480,8 +484,8 @@ class Game:
         coalitions and stores the values of the coalitions in a dictionary.
 
         Args:
-            coalitions: The set of coalitions to precompute. If None, the powerset of all
-                coalitions will be used.
+            coalitions: The set of coalitions to precompute, as a one-hot matrix or a single
+                one-hot vector. If None, the powerset of all coalitions will be used.
 
         Examples:
             >>> from shapiq_games.synthetic import DummyGame
@@ -523,13 +527,17 @@ class Game:
             coalitions = transform_coalitions_to_array(all_coalitions, self.n_players)
             coalitions_dict = {coal: i for i, coal in enumerate(all_coalitions)}
         else:
+            # Validate and reshape single coalitions before deriving the lookup.
+            coalitions = self._check_coalitions(coalitions)
             coalitions_tuple = transform_array_to_coalitions(coalitions=coalitions)
             coalitions_dict = {coal: i for i, coal in enumerate(coalitions_tuple)}
 
-        # run the game for all coalitions (no normalization)
+        # Run the game without normalization, restoring it even if evaluation fails.
         norm_value, self.normalization_value = self.normalization_value, 0
-        game_values = self(coalitions)  # call the game with the coalitions
-        self.normalization_value = norm_value
+        try:
+            game_values = self(coalitions)
+        finally:
+            self.normalization_value = norm_value
 
         # update the storage with the new coalitions and values
         self.game_values = {
@@ -548,22 +556,30 @@ class Game:
         Returns:
             A tuple containing:
             - The computed game values in the same order of the coalitions.
-            - A lookup dictionary mapping from coalitions to the indices in the array.
+            - A lookup dictionary mapping each requested coalition to its row index in the array.
+              If a coalition occurs multiple times, the lookup contains its last row index.
             - The normalization value used to center/normalize the game values.
 
         Note:
-            This method does not change the state of the game and does not normalize the values.
+            This method directly evaluates the value function without reading or updating the
+            precomputed coalition cache, and does not normalize the values.
 
         Examples:
             >>> from shapiq_games.synthetic import DummyGame
             >>> game = DummyGame(4, interaction=(1, 2))
-            >>> game.compute(np.array([[0, 1, 0, 0], [0, 1, 1, 0]], dtype=bool))
-            (array([0.25, 1.5]), {(1): 0, (1, 2): 1.5}, 0.0)
+            >>> values, lookup, baseline = game.compute(
+            ...     np.array([[0, 1, 0, 0], [0, 1, 1, 0]], dtype=bool)
+            ... )
+            >>> values.tolist(), lookup == {(1,): 0, (1, 2): 1}, baseline
+            ([0.25, 1.5], True, 0.0)
 
         """
-        game_values = self.value_function(self._check_coalitions(coalitions))
-        coalition_values = {coal: i for i, coal in enumerate(self.game_values.keys())}
-        return game_values, coalition_values, self.normalization_value
+        coalitions = self._check_coalitions(coalitions)
+        coalition_lookup = {
+            coal: i for i, coal in enumerate(transform_array_to_coalitions(coalitions))
+        }
+        game_values = self.value_function(coalitions)
+        return game_values, coalition_lookup, self.normalization_value
 
     def save_values(
         self, path: Path | str, *, as_npz: bool = False, **kwargs: dict[str, JSONType]

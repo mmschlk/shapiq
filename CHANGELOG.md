@@ -2,6 +2,8 @@
 
 ## Development
 
+- fixes `Game.compute` returning the lookup of previously stored coalitions instead of the requested coalitions, and fixes `Game.precompute` losing the normalization value on failed evaluations or producing incorrect lookups for single one-dimensional coalitions. Coalition arrays with invalid rank are rejected before evaluation, and single zero-player coalitions are accepted.
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
