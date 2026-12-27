@@ -115,7 +115,8 @@ public:
     int16_t readInt16()
     {
         requireAvailable(2);
-        uint16_t v = (static_cast<uint16_t>(data[pos]) << 8) | static_cast<uint16_t>(data[pos + 1]);
+        uint16_t v;
+        std::memcpy(&v, data + pos, 2);
         pos += 2;
         return static_cast<int16_t>(bswap16(v));
     }
@@ -379,7 +380,7 @@ public:
         }
         // else: plain '[' followed by first-element marker -- '[' already consumed, next byte left in place
     }
-    void skipToTrees()
+    void skipToTrees(std::vector<int64_t> *tree_info)
     {
         while (pos < size)
         {
@@ -389,6 +390,12 @@ public:
             uint64_t length = 0;
             if (!tryReadNonNegativeIntByMarker(marker, length))
                 continue;
+            if (tree_info && length == 9 && pos + 9 <= size && std::memcmp(data + pos, "tree_info", 9) == 0)
+            {
+                pos += 9;
+                readIntArray(*tree_info);
+                continue;
+            }
             if (length != 5 || pos + 5 > size)
                 continue;
             if (std::memcmp(data + pos, "trees", 5) == 0)
@@ -993,10 +1000,7 @@ public:
         bool binary_classifier = num_class <= 1 && (is_classifier || binary_objective);
         double class_sign = binary_classifier ? binary_class_sign(class_label) : 1.0;
 
-        // XGBoost stores num_class * num_rounds trees in round-robin order:
-        // tree i belongs to class (i % num_class).
         uint64_t total_trees = static_cast<uint64_t>(readNumTrees());
-        uint64_t num_rounds = total_trees / static_cast<uint64_t>(num_class > 0 ? num_class : 1);
         // The margin-space base score is supplied by the Python caller, which
         // knows the model's objective and applies the appropriate link
         // function (e.g. logit for binary:logistic). The parser stays
@@ -1018,19 +1022,22 @@ public:
             check_class_label(class_label, num_class);
         }
 
-        // Each included tree carries base_score / num_rounds so that the sum
-        // across all rounds equals base_score for the selected class.
-        // For regression/binary (num_class==1), num_rounds == total_trees.
-        double base_score_per_tree = base_score / static_cast<double>(num_rounds == 0 ? 1 : num_rounds);
+        // Parallel trees for one class are consecutive within a boosting round.
+        // Use the stored class of each tree to keep every tree for the requested class.
+        std::vector<int64_t> tree_info;
+        skipToTrees(filtering ? &tree_info : nullptr);
+        if (filtering && tree_info.size() != total_trees)
+            throw std::runtime_error("Expected one tree_info entry per XGBoost tree.");
+        uint64_t trees_per_class = filtering ? total_trees / static_cast<uint64_t>(num_class) : total_trees;
+        double base_score_per_tree = trees_per_class ? base_score / static_cast<double>(trees_per_class) : 0.0;
 
-        skipToTrees();
         skipArrayHeader(); // consume '[' and optional '#count'/'$type#count' prefix
 
         ParsedForest forest;
         forest.num_class = num_class;
         forest.base_score = base_score;
         forest.negated_class_one = class_sign < 0.0;
-        forest.trees.reserve(filtering ? num_rounds : total_trees);
+        forest.trees.reserve(trees_per_class);
 
         for (uint64_t i = 0; i < total_trees; i++)
         {
@@ -1040,8 +1047,7 @@ public:
             // this tree's data — no need to parse the remaining fields.
             skipTo(12, "base_weights", true);
 
-            bool include = !filtering || ((int)(i % static_cast<uint64_t>(num_class)) == class_label);
-            if (!include)
+            if (filtering && tree_info[i] != class_label)
                 continue;
 
             // pos is now at this tree's values array '['.

@@ -6,7 +6,7 @@ import json
 import math
 from typing import TYPE_CHECKING
 
-from xgboost import Booster, XGBClassifier, XGBRegressor
+from xgboost import Booster, XGBClassifier, XGBModel, XGBRegressor
 
 from .cext import (
     parse_xgboost_ubjson_treemodels,  # ty: ignore[unresolved-import]
@@ -48,13 +48,28 @@ def _xgboost_margin_base_score(cfg: dict, class_label: int) -> float:
     return base
 
 
+def prediction_booster(model: XGBModel | Booster) -> Booster:
+    """Return the boosting rounds used by the model's default prediction."""
+    if isinstance(model, Booster):
+        return model
+    booster = model.get_booster()
+    best_iteration = getattr(model, "best_iteration", None)
+    if best_iteration is None or best_iteration + 1 == booster.num_boosted_rounds():
+        return booster
+    # Slice by round before parsing so each round keeps all of its trees and the
+    # parser distributes the base score over only the selected trees.
+    return booster[: best_iteration + 1]
+
+
 def convert_xgboost_model(
     model: XGBRegressor | XGBClassifier | Booster, class_label: int | None = None
 ) -> list[TreeModel]:
     """Convert an XGBoost model to the unified internal tree format used by shapiq.
 
-    For multiclass models, only the trees for ``class_label`` are returned (round-robin
-    index ``i % num_class == class_label``); ``class_label=None`` defaults to class ``1``,
+    Scikit-learn estimators use the rounds through ``best_iteration`` when present.
+    A native ``Booster`` uses all rounds, matching its default ``predict`` behavior.
+    For multiclass models, all trees for ``class_label`` in those rounds are returned,
+    including parallel trees. ``class_label=None`` defaults to class ``1``,
     consistent with the other converters. For binary classifiers, which model the class-``1``
     log-odds, ``class_label=0`` negates the trees to model the class-``0`` log-odds.
     Regression models are returned unchanged.
@@ -65,9 +80,9 @@ def convert_xgboost_model(
             which selects class ``1``. Ignored for regression models.
 
     Returns:
-        A list of ``TreeModel`` instances, one per boosting round for the selected class.
+        A list of ``TreeModel`` instances, one per selected tree.
     """
-    booster = model if isinstance(model, Booster) else model.get_booster()
+    booster = prediction_booster(model)
     cfg = json.loads(booster.save_config())
     if class_label is None:
         class_label = -1  # sentinel: the parser defaults to class 1

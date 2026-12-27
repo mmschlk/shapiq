@@ -685,6 +685,73 @@ def test_xgboost_regressor_and_booster_conversion_predict_raw_margin():
     )
 
 
+@pytest.mark.parametrize("backend", ["shapiq", "woodelf"])
+@pytest.mark.parametrize("n_classes", [1, 2, 3], ids=["regression", "binary", "multiclass"])
+def test_xgboost_early_stopping_explains_the_default_prediction(n_classes, backend):
+    """The sklearn estimator uses the best round, while its Booster uses every round."""
+    xgb = pytest.importorskip("xgboost")
+    if backend == "woodelf":
+        pytest.importorskip("woodelf")
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(180, 4))
+    y = X[:, 0] + X[:, 1] + rng.normal(size=len(X))
+    if n_classes > 1:
+        y = np.digitize(y, [0.3] if n_classes == 2 else [-0.5, 0.5])
+    estimator = xgb.XGBRegressor if n_classes == 1 else xgb.XGBClassifier
+    model = estimator(
+        n_estimators=40, early_stopping_rounds=3, learning_rate=1, max_depth=2, n_jobs=1
+    )
+    model.fit(X[:120], y[:120], eval_set=[(X[120:], y[120:])], verbose=False)
+    booster = model.get_booster()
+    stop = model.best_iteration + 1
+    assert stop < booster.num_boosted_rounds()
+
+    matrix = xgb.DMatrix(X[:4])
+    class_index = n_classes - 1 if n_classes > 1 else None
+    for source, end in ((model, stop), (booster, 0)):
+        margin = source.predict(X[:4] if source is model else matrix, output_margin=True)
+        expected = booster.predict(matrix, pred_contribs=True, iteration_range=(0, end))
+        if n_classes > 2:
+            margin = margin[:, class_index]
+            expected = expected[:, class_index, :]
+        explainer = TreeExplainer(source, class_index=class_index, backend=backend)
+        values = explainer.explain_X(X[:4])
+        contributions = np.array([row.get_n_order_values(1) for row in values])
+        np.testing.assert_allclose(values.baseline_value, expected[:, -1], atol=1e-5)
+        np.testing.assert_allclose(contributions, expected[:, :-1], atol=1e-5)
+        np.testing.assert_allclose(
+            contributions.sum(axis=1) + values.baseline_value, margin, atol=1e-5
+        )
+
+
+def test_xgboost_early_stopping_keeps_all_parallel_trees_in_the_first_round():
+    """A best_iteration of zero selects one whole round, including all parallel trees."""
+    xgb = pytest.importorskip("xgboost")
+    X = np.random.default_rng(0).normal(size=(100, 3))
+    model = xgb.XGBRegressor(
+        n_estimators=8, num_parallel_tree=3, max_depth=2, early_stopping_rounds=2, n_jobs=1
+    )
+    model.fit(X, X[:, 0], eval_set=[(X, -X[:, 0])], verbose=False)
+    assert model.best_iteration == 0
+    assert len(convert_tree_model(model)) == 3
+    assert len(convert_tree_model(model.get_booster())) == 9
+
+
+@pytest.mark.parametrize("n_classes", [3, 130])
+def test_xgboost_multiclass_parallel_trees_belong_to_the_same_class(n_classes):
+    """One round contains consecutive trees per class, including 16-bit class IDs."""
+    xgb = pytest.importorskip("xgboost")
+    y = np.repeat(np.arange(n_classes), 10)
+    X = y[:, None]
+    model = xgb.XGBClassifier(n_estimators=1, num_parallel_tree=2, max_depth=2, n_jobs=1)
+    model.fit(X, y)
+
+    # With no subsampling, both trees for each class make identical predictions.
+    first, second = convert_tree_model(model, class_label=n_classes - 1)
+    np.testing.assert_array_equal(first.predict(X[::10]), second.predict(X[::10]))
+
+
 def test_xgboost_multiclass_conversion_selects_requested_class():
     """Test XGBoost multiclass conversion filters the requested class trees."""
     xgboost = pytest.importorskip("xgboost")

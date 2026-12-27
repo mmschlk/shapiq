@@ -25,6 +25,8 @@ from .quadrature import QuadratureTreeSHAP, QuadratureTreeSHAPIndices
 from .validation import validate_tree_model
 
 if TYPE_CHECKING:
+    from xgboost import XGBModel
+
     from shapiq.typing import Model
 
 TREE_MODES = Literal["pathdependent", "interventional"]
@@ -479,8 +481,14 @@ class TreeExplainer(Explainer):
         # class 0 itself; the values are linear in the model output.
         negated_class_one = any(tree.negated_class_one for tree in self._trees)
         class_index = 1 if negated_class_one or self._class_label is None else self._class_label
+        # Woodelf loads the original estimator independently of the shapiq converter.
+        model = self.model
+        if safe_isinstance(model, "xgboost.sklearn.XGBModel"):
+            from .conversion.xgboost import prediction_booster
+
+            model = prediction_booster(cast("XGBModel", model))
         loaded_model = load_decision_tree_ensemble_model(
-            self.model, range(X.shape[1]), class_index=class_index
+            model, range(X.shape[1]), class_index=class_index
         )
 
         # woodelf cannot compute path-dependent SHAP of order >= 3 on trees deeper than 16
