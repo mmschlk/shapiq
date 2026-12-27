@@ -2,6 +2,10 @@
 
 ## Development
 
+### Bugfixes
+
+- fixes `TreeExplainer` explaining rounds after the best iteration of an early-stopped XGBoost scikit-learn estimator. Passing a native `Booster` still explains all rounds. Multiclass models with parallel trees now select the correct trees for each class. [#675](https://github.com/mmschlk/shapiq/issues/675)
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)
