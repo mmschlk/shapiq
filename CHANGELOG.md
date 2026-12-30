@@ -2,6 +2,10 @@
 
 ## Development
 
+### Bugfixes
+
+- `InteractionValues.get_subset()` preserves the original player indices and array dimensions so that selected players remain addressable in dense arrays.
+
 ## v1.9.0 (2026-12-03)
 
 ### GraphSHAP-IQ for Graph Neural Networks [#550](https://github.com/mmschlk/shapiq/pull/550)

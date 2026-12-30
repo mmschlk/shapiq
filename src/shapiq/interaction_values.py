@@ -724,7 +724,7 @@ class InteractionValues:
 
         Returns:
             InteractionValues: Filtered InteractionValues object containing only values related to
-            selected players.
+            selected players. Player indices and the original number of players are preserved.
 
         Example:
             >>> interaction_values = InteractionValues(
@@ -737,9 +737,9 @@ class InteractionValues:
             ...     baseline_value=0.0,
             ... )
             >>> interaction_values.get_subset([0, 1]).dict_values
-            {(0,): 0.1, (1,): 0.2, (0, 1): 0.3}
+            {(0,): 0.1, (1,): 0.2, (0, 1): 0.4}
             >>> interaction_values.get_subset([0, 2]).dict_values
-            {(0,): 0.1, (2,): 0.3, (0, 2): 0.4}
+            {(0,): 0.1, (2,): 0.3, (0, 2): 0.5}
             >>> interaction_values.get_subset([1]).dict_values
             {(1,): 0.2}
 
@@ -752,12 +752,11 @@ class InteractionValues:
                 keys_in_subset.append(key)
         new_values = self.values[idx]
         new_interaction_lookup = {key: index for index, key in enumerate(keys_in_subset)}
-        n_players = self.n_players - len(players)
         return InteractionValues(
             values=new_values,
             index=self.index,
             max_order=self.max_order,
-            n_players=n_players,
+            n_players=self.n_players,
             min_order=self.min_order,
             interaction_lookup=new_interaction_lookup,
             estimated=self.estimated,

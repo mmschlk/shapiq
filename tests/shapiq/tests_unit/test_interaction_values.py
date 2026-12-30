@@ -597,10 +597,9 @@ def test_subset(subset_players):
         baseline_value=0.0,
     )
 
-    n_players_in_subset = len(subset_players)
     subset_interaction_values = interaction_values.get_subset(subset_players)
 
-    assert subset_interaction_values.n_players == n - n_players_in_subset
+    assert subset_interaction_values.n_players == n
     assert all(
         all(p in subset_players for p in key)
         for key in subset_interaction_values.interaction_lookup
@@ -620,6 +619,15 @@ def test_subset(subset_players):
         old_value = interaction_values[interaction]
         new_value = subset_interaction_values[interaction]
         assert old_value == new_value
+
+
+def test_subset_preserves_player_indices_in_arrays():
+    """Retained players keep their original positions when converted to dense arrays."""
+    values = InteractionValues.from_first_order_array(np.array([1.0, 2.0, 3.0]), index="SV")
+    subset = values.get_subset([0, 2])
+
+    np.testing.assert_array_equal(subset.to_first_order_array(), [1.0, 0.0, 3.0])
+    np.testing.assert_array_equal(subset.get_n_order_values(1), [1.0, 0.0, 3.0])
 
 
 @pytest.mark.parametrize("aggregation", ["sum", "mean", "median", "max", "min"])
